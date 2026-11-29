@@ -28,7 +28,7 @@ func RemoveWithShell(ctx context.Context, client *ssh.Client, sc *sftp.Client, d
 			return nil, err
 		}
 	}
-	command, err := removeCommand(absolute, names)
+	input, err := removeInput(absolute, names)
 	if err != nil {
 		return nil, err
 	}
@@ -41,12 +41,13 @@ func RemoveWithShell(ctx context.Context, client *ssh.Client, sc *sftp.Client, d
 		return nil, err
 	}
 	stderr := &tailBuffer{max: 4 << 10}
+	sess.Stdin = strings.NewReader(input)
 	sess.Stderr = stderr
 	stop := context.AfterFunc(ctx, func() {
 		sess.Signal(ssh.SIGKILL)
 		sess.Close()
 	})
-	err = sess.Run(command)
+	err = sess.Run(removeCommand)
 	stop()
 	if ctx.Err() != nil {
 		err = ctx.Err()
@@ -80,19 +81,23 @@ func RemoveWithShell(ctx context.Context, client *ssh.Client, sc *sftp.Client, d
 	return gone, err
 }
 
-// removeCommand takes an absolute directory and literal leaf names.
-func removeCommand(dir string, names []string) (string, error) {
+// xargs batches operands from stdin. A clean absolute path cannot contain
+// "//", so the suffix prevents a truncated operand at EOF from being used
+// as a path. Strip it before running rm, including for symbolic links.
+const removeCommand = `xargs -0 -n 128 sh -c 'for operand do shift; case $operand in *//) set -- "$@" "${operand%//}";; *) exit 255;; esac; done; exec rm -rf -- "$@"' sh`
+
+// removeInput encodes absolute paths with a "//" suffix and NUL terminator.
+func removeInput(dir string, names []string) (string, error) {
 	if !path.IsAbs(dir) || strings.ContainsRune(dir, 0) || len(names) == 0 {
 		return "", ErrBadName
 	}
-	var script strings.Builder
-	script.WriteString("exec rm -rf --")
+	var input strings.Builder
 	for _, name := range names {
 		if !ValidName(name) {
 			return "", ErrBadName
 		}
-		script.WriteByte(' ')
-		script.WriteString(ShellQuote(path.Join(dir, name)))
+		input.WriteString(path.Join(dir, name))
+		input.WriteString("//\x00")
 	}
-	return "sh -c " + ShellQuote(script.String()), nil
+	return input.String(), nil
 }

@@ -100,6 +100,9 @@ func TestFileQuickDeleteOption(t *testing.T) {
 	if d := a.fileDlg; d == nil || !d.quick || d.busy || !f.exists("app.yaml") {
 		t.Fatalf("quick delete did not wait for confirmation: %+v", d)
 	}
+	if !tt.HasText(locales.SftpQuickDeleteWarning()) {
+		t.Fatal("fast delete confirmation does not warn about cancellation")
+	}
 	saveShot(t, tt, "file-fast-delete-en.png")
 	if err := tt.Click(locales.Cancel()); err != nil {
 		t.Fatal(err)
@@ -172,6 +175,9 @@ func TestFileQuickDeleteOption(t *testing.T) {
 	f.menu(t, "app.yaml", locales.Delete(), locales.SftpRegularDelete())
 	if d := a.fileDlg; d == nil || d.quick || d.busy || !tt.HasText(locales.DeleteFileTitle("app.yaml")) {
 		t.Fatalf("regular delete did not wait for confirmation: %+v", d)
+	}
+	if tt.HasText(locales.SftpQuickDeleteWarning()) {
+		t.Fatal("regular delete shows the fast delete warning")
 	}
 	if err := tt.Click(locales.Delete()); err != nil {
 		t.Fatal(err)
@@ -396,6 +402,17 @@ func TestFileOpsInTree(t *testing.T) {
 	}
 
 	// Deleting it goes to the folder it was in.
+	a.settings.SFTPQuickDelete = true
+	dir := filepath.Join(f.dir, "svc")
+	f.showInTree(t, dir)
+	f.menu(t, filepath.Base(dir), locales.Delete(), locales.SftpQuickDelete())
+	if d := a.fileDlg; d == nil || !d.quick || !d.dirs || !tt.HasText(locales.SftpQuickDeleteWarning()) {
+		t.Fatalf("fast delete from the tree didn't show its folder confirmation: %+v", d)
+	}
+	if err := tt.Click(locales.Cancel()); err != nil {
+		t.Fatal(err)
+	}
+	a.settings.SFTPQuickDelete = false
 	f.treeMenu(t, filepath.Join(f.dir, "svc"), locales.Delete())
 	if !tt.HasText(locales.DeleteFileTitle("svc")) {
 		t.Fatalf("texts %q", tt.Texts())
