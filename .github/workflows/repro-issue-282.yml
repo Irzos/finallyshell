@@ -1,0 +1,137 @@
+name: Reproduce issue 282
+on:
+  push:
+    branches: [repro/issue-282-windows-dpi]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  window-placement:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - name: Start Finallyshell 0.5.0 at 1920x1080 and measure its window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The upstream v0.5.0 tag is the exact baseline of this reproduction branch.
+          $zip = Join-Path $env:RUNNER_TEMP 'finallyshell.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'finallyshell-repro'
+          Invoke-WebRequest 'https://github.com/TooonyChen/finallyshell/releases/download/v0.5.0/finallyshell-0.5.0-windows-amd64.zip' -OutFile $zip
+          Expand-Archive $zip $dir
+          $exe = Get-ChildItem $dir -Recurse -Filter 'Finallyshell.exe' | Select-Object -First 1
+          if (!$exe) { throw 'Finallyshell.exe is missing from the release archive' }
+
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Repro282 {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct Rect {
+                  public int Left, Top, Right, Bottom;
+                  public override string ToString() => $"[{Left},{Top}..{Right},{Bottom}]";
+              }
+              [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+              [DllImport("user32.dll")] static extern bool EnumDisplaySettingsW(IntPtr name, int mode, IntPtr devMode);
+              [DllImport("user32.dll")] static extern int ChangeDisplaySettingsW(IntPtr devMode, int flags);
+              [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(int flags, out int paths, out int modes);
+              [DllImport("user32.dll")] static extern int QueryDisplayConfig(int flags, ref int paths, IntPtr pathInfo, ref int modes, IntPtr modeInfo, IntPtr topology);
+              [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(IntPtr data);
+              [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(IntPtr data);
+              [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+              [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int action, int parameter, out Rect bounds, int flags);
+              [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+              [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr hwnd);
+              [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Rect rect, int size);
+
+              public static void SetResolution() {
+                  IntPtr mode = Marshal.AllocHGlobal(220); // DEVMODEW, without extra driver bytes
+                  try {
+                      Marshal.Copy(new byte[220], 0, mode, 220);
+                      Marshal.WriteInt16(mode, 68, 220); // dmSize
+                      if (!EnumDisplaySettingsW(IntPtr.Zero, -1, mode)) throw new Exception("Cannot read current display mode");
+                      Marshal.WriteInt32(mode, 72, 0x180000); // DM_PELSWIDTH | DM_PELSHEIGHT
+                      Marshal.WriteInt32(mode, 172, 1920);
+                      Marshal.WriteInt32(mode, 176, 1080);
+                      int code = ChangeDisplaySettingsW(mode, 0);
+                      if (code != 0) throw new Exception($"ChangeDisplaySettingsW: {code}");
+                  } finally { Marshal.FreeHGlobal(mode); }
+              }
+
+              public static void SetScale(int percent) {
+                  int paths, modes;
+                  int code = GetDisplayConfigBufferSizes(2, out paths, out modes); // QDC_ONLY_ACTIVE_PATHS
+                  if (code != 0 || paths == 0) throw new Exception($"No active display paths: {code}");
+                  IntPtr path = Marshal.AllocHGlobal(paths * 72);
+                  IntPtr mode = Marshal.AllocHGlobal(Math.Max(modes, 1) * 64);
+                  IntPtr data = Marshal.AllocHGlobal(32);
+                  try {
+                      code = QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero);
+                      if (code != 0 || paths != 1) throw new Exception($"Expected one active display: {code}, count={paths}");
+                      Marshal.WriteInt32(data, 0, -3); // GET_DPI_SCALE
+                      Marshal.WriteInt32(data, 4, 32);
+                      Marshal.WriteInt64(data, 8, Marshal.ReadInt64(path)); // source adapter LUID
+                      Marshal.WriteInt32(data, 16, Marshal.ReadInt32(path, 8)); // source ID
+                      code = DisplayConfigGetDeviceInfo(data);
+                      if (code != 0) throw new Exception($"GET_DPI_SCALE: {code}");
+                      int min = Marshal.ReadInt32(data, 20);
+                      int max = Marshal.ReadInt32(data, 28);
+                      int index = Array.IndexOf(new[] { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 }, percent);
+                      int relative = min + index;
+                      if (index < 0 || relative > max) throw new Exception($"Scale {percent}% unavailable: range {min} to {max}");
+                      Marshal.WriteInt32(data, 0, -4); // SET_DPI_SCALE
+                      Marshal.WriteInt32(data, 4, 24);
+                      Marshal.WriteInt32(data, 20, relative);
+                      code = DisplayConfigSetDeviceInfo(data);
+                      if (code != 0) throw new Exception($"SET_DPI_SCALE: {code}");
+                  } finally {
+                      Marshal.FreeHGlobal(data);
+                      Marshal.FreeHGlobal(mode);
+                      Marshal.FreeHGlobal(path);
+                  }
+              }
+
+              public static string Measure(IntPtr hwnd, int percent) {
+                  IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2
+                  if (old == IntPtr.Zero) throw new Exception("Cannot get physical window coordinates");
+                  try {
+                      int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+                      int dpi = GetDpiForWindow(hwnd);
+                      if (width != 1920 || height != 1080 || dpi != percent * 96 / 100)
+                          throw new Exception($"Unexpected display: {width}x{height}, DPI={dpi}, expected {percent}%");
+                      Rect work, outer, visible;
+                      if (!SystemParametersInfoW(0x30, 0, out work, 0) || !GetWindowRect(hwnd, out outer))
+                          throw new Exception("Cannot measure desktop work area or main window");
+                      if (DwmGetWindowAttribute(hwnd, 9, out visible, 16) != 0) visible = outer;
+                      string evidence = $"scale={percent}% dpi={dpi} screen={width}x{height} work={work} outer={outer} visible={visible}";
+                      Console.WriteLine(evidence);
+                      bool clipped = visible.Top < 0;
+                      if (clipped != (percent == 150)) throw new Exception($"Unexpected result: top_clipped={clipped}; {evidence}");
+                      return evidence + $" top_clipped={clipped}";
+                  } finally { SetThreadDpiAwarenessContext(old); }
+              }
+          }
+          '@
+
+          [Repro282]::SetResolution()
+          foreach ($percent in 100, 150) {
+            [Repro282]::SetScale($percent)
+            Start-Sleep -Seconds 2
+            $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+            try {
+              $handle = [IntPtr]::Zero
+              for ($i = 0; $i -lt 60; $i++) {
+                $app.Refresh()
+                if ($app.HasExited) { throw "Finallyshell exited on launch with status $($app.ExitCode)" }
+                $handle = $app.MainWindowHandle
+                if ($handle -ne [IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 500
+              }
+              if ($handle -eq [IntPtr]::Zero) { throw 'Finallyshell did not show a main window' }
+              Start-Sleep -Milliseconds 750
+              $result = [Repro282]::Measure($handle, $percent)
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- $result"
+            } finally {
+              if (!$app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+            }
+          }
