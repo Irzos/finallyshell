@@ -79,7 +79,8 @@ func TestPasteUploadFocus(t *testing.T) {
 	if !ok {
 		t.Fatal("parent folder button is missing")
 	}
-	tt.ClickAt(up.X-24, up.Y+up.H/2) // the path field is left of the button
+	// Click the path field in the toolbar above the left side of the table.
+	tt.ClickAt(box.X+40, up.Y+up.H/2)
 	tt.Key(ui.Cmd, ui.KeyA)
 	paste()
 	if read || s.files.pathEdit != "echo pasted" {
