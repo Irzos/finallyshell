@@ -406,6 +406,7 @@ func (s *Session) stopConnection(keepDisplay bool) {
 	}
 	s.files.loading = false
 	s.files.treeBusy = make(map[string]bool)
+	s.files.pathEditing = false
 	for _, p := range s.panes.panes() {
 		if keepDisplay && !s.isLocal() {
 			p.stopShell()

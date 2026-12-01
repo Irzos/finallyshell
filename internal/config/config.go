@@ -230,6 +230,9 @@ type Settings struct {
 	// NoConfirmSFTPQuickDelete starts fast deletion without a confirmation.
 	// By default both delete actions ask first.
 	NoConfirmSFTPQuickDelete bool `json:"noConfirmSftpQuickDelete,omitempty"`
+	// FilePathBreadcrumbs shows clickable folders in the file panel's path
+	// bar. The default is an editable path field.
+	FilePathBreadcrumbs bool `json:"filePathBreadcrumbs,omitempty"`
 	// NoFollowTerminalDir keeps the file panel where the user browsed it
 	// when the shell's working directory changes; by default the panel
 	// goes to it (the toggle in the panel's toolbar).

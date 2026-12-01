@@ -15,8 +15,10 @@ import (
 
 // fileState is the file panel of a session.
 type fileState struct {
-	cwd      string
-	pathEdit string
+	cwd         string
+	pathEdit    string
+	pathEditing bool
+	listRequest uint64
 	// entries are the folder's files, in the table's sort order; shown are
 	// the rows the table shows, those of entries the search lets through
 	// (rows derives them). row, the keyboard cursor, is an index into shown,
@@ -96,25 +98,36 @@ func (a *App) listDir(s *Session, dir string, quiet bool) {
 	if s.sftp == nil {
 		return
 	}
-	dir = path.Clean(dir)
 	f := &s.files
+	if !path.IsAbs(dir) {
+		dir = path.Join("/", f.cwd, dir)
+	}
+	dir = path.Clean(dir)
+	f.listRequest++
+	request := f.listRequest
 	f.loading = true
 	if !quiet {
 		f.err = nil
-		f.pathEdit = dir
+		if !a.settings.FilePathBreadcrumbs {
+			f.pathEdit = dir
+		}
 	}
 	sc := s.sftp
 	go func() {
 		entries, err := remotefs.ReadDir(sc, dir)
 		a.post(func() {
-			if s.sftp != sc {
+			// The connection can change, and another request can also
+			// supersede this one on the same connection.
+			if s.sftp != sc || f.listRequest != request {
 				return
 			}
 			f.loading = false
 			if err != nil {
 				if !quiet {
 					f.err = &dirError{dir, err}
-					f.pathEdit = f.cwd
+					if !a.settings.FilePathBreadcrumbs {
+						f.pathEdit = f.cwd
+					}
 				}
 				return
 			}
@@ -231,10 +244,12 @@ func (a *App) filePanel(c *ui.Context) {
 	}
 	f := &s.files
 	ui.Column(c.Key(s.ID)).Grow(1).Children(func() {
-		ui.Row(c).Padding(4, 8).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(colors.line).Children(func() {
-			if ui.TextInput(c, &f.pathEdit).Grow(filePathGrow).MinWidth(80).Submitted() {
-				a.openDir(s, f.pathEdit)
-			}
+		toolbar := ui.Row(c).Padding(4, 8).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(colors.line)
+		if a.settings.FilePathBreadcrumbs {
+			toolbar.AlignItems(ui.Center)
+		}
+		toolbar.Children(func() {
+			a.filePathBar(c, s)
 			a.fileSearchField(c, s)
 			if widgets.IconButton(c, "arrow-up", locales.ParentFolder()).Clicked() && f.cwd != "" {
 				a.openDir(s, path.Dir(f.cwd))

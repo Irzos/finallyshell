@@ -158,6 +158,7 @@ Finallyshell 把主机和设置存在普通的 JSON 文件里。密码从不写�
 | `fileIconTheme` | `minimal`、`bundled:seti` 或 `<发布者>.<名称>/<主题 ID>`。 | Material Icon Theme |
 | `sftpQuickDelete` | 在文件面板右键菜单中显示“快速删除（rm）”。仅保存在本机。 | 关闭 |
 | `noConfirmSftpQuickDelete` | 选择“快速删除（rm）”后立即开始删除。仅保存在本机。 | 关闭（先确认） |
+| `filePathBreadcrumbs` | `true` 时文件面板的地址栏显示面包屑导航。 | 路径输入框。 |
 | `noFollowTerminalDir` | `true` 时 shell 的目录变了，文件面板也留在原处。 | 跟随。 |
 | `noAgentIcons` | `true` 时会话标签上不显示其中运行的编程智能体的图标，也不再为此读取 shell 前台的程序。 | 显示。 |
 | `noCommandBar` | `true` 时不显示终端下方的命令输入框，它的功能也都不用。 | 显示。 |

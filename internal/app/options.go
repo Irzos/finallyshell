@@ -196,6 +196,18 @@ func (a *App) changeSettings(fn func()) {
 }
 
 func (a *App) fileManagerPage(c *ui.Context) {
+	ui.Text(c, locales.FilePathBarStyle()).Bold()
+	breadcrumbs := a.settings.FilePathBreadcrumbs
+	ui.RadioGroup(c, func() {
+		ui.Radio(c, &breadcrumbs, false, locales.FilePathBarInput())
+		ui.Radio(c, &breadcrumbs, true, locales.FilePathBarBreadcrumbs())
+	}).Row().Gap(16).Label(locales.FilePathBarStyle())
+	if breadcrumbs != a.settings.FilePathBreadcrumbs {
+		a.changeSettings(func() {
+			a.settings.FilePathBreadcrumbs = breadcrumbs
+			a.resetFilePathEdits()
+		})
+	}
 	enabled := a.settings.SFTPQuickDelete
 	if ui.Checkbox(c, &enabled, locales.OptionSftpQuickDelete()).Changed() {
 		a.changeSettings(func() { a.settings.SFTPQuickDelete = enabled })
