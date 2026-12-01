@@ -138,4 +138,14 @@ func TestPasteUploadFocus(t *testing.T) {
 	}
 	paste()
 	p.until(t, "replace confirmation after focus returns", func() bool { return a.replace != nil })
+	tt.Key(0, ui.KeyEscape)
+	offer(transfer.FileList, "")
+	tt.RightClickAt(box.X+40, box.Y+100)
+	if read {
+		t.Fatal("opening the context menu read the file clipboard")
+	}
+	if err := tt.ChooseMenuItem(locales.RightClickPaste()); err != nil {
+		t.Fatal(err)
+	}
+	p.until(t, "replace confirmation after choosing Paste", func() bool { return a.replace != nil })
 }
