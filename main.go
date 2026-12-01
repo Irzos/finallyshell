@@ -279,6 +279,21 @@ func (p *platform) TempDir() string {
 func (p *platform) SetFullScreen(on bool) { p.win.SetFullScreen(on) }
 func (p *platform) IsFullScreen() bool    { return p.win.IsFullScreen() }
 
+func mainWindowOptions(workArea mygo.Rectangle) mygo.WindowOptions {
+	opts := mygo.WindowOptions{Width: 1280, Height: 820, MinWidth: 900, MinHeight: 560}
+	// MyGo centers the window on the primary work area on Windows. Leave one
+	// DIP at the limit because fractional scaling can round the work area up.
+	if workArea.Width > 0 {
+		opts.Width = min(opts.Width, max(1, workArea.Width-1))
+		opts.MinWidth = min(opts.MinWidth, opts.Width)
+	}
+	if workArea.Height > 0 {
+		opts.Height = min(opts.Height, max(1, workArea.Height-1))
+		opts.MinHeight = min(opts.MinHeight, opts.Height)
+	}
+	return opts
+}
+
 func main() {
 	// One instance at a time: launching the app again brings the running
 	// one's window back, from the tray too (raise), and two instances never
@@ -303,14 +318,14 @@ func main() {
 		plat := &platform{windows: map[app.WindowKind]*childWindow{}}
 		a := app.New(plat)
 		a.NewTab() // it starts on the start page
-		plat.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     locales.AppTitle(),
-			Width:     1280,
-			Height:    820,
-			MinWidth:  900,
-			MinHeight: 560,
-			Content:   ui.View(a.View),
-		})
+		var workArea mygo.Rectangle
+		if runtime.GOOS == "windows" {
+			workArea = mygo.Screen.PrimaryDisplay().WorkArea
+		}
+		opts := mainWindowOptions(workArea)
+		opts.Title = locales.AppTitle()
+		opts.Content = ui.View(a.View)
+		plat.win = mygo.NewWindow(opts)
 		plat.win.OnLeaveFullScreen(a.WindowLeftFullScreen)
 		// The close button may hide the window to the tray, or ask first;
 		// a quit may ask too (closing.go in internal/app).

@@ -9,6 +9,28 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func TestMainWindowOptionsFitsWorkArea(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		workArea      mygo.Rectangle
+		size, minSize mygo.Size
+	}{
+		{"1080p at 100%", mygo.Rectangle{Width: 1920, Height: 1032}, mygo.Size{Width: 1280, Height: 820}, mygo.Size{Width: 900, Height: 560}},
+		{"1080p at 150%", mygo.Rectangle{Width: 1280, Height: 672}, mygo.Size{Width: 1279, Height: 671}, mygo.Size{Width: 900, Height: 560}},
+		{"smaller than minimum", mygo.Rectangle{Width: 800, Height: 500}, mygo.Size{Width: 799, Height: 499}, mygo.Size{Width: 799, Height: 499}},
+		{"no work area", mygo.Rectangle{}, mygo.Size{Width: 1280, Height: 820}, mygo.Size{Width: 900, Height: 560}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := mainWindowOptions(tt.workArea)
+			size := mygo.Size{Width: opts.Width, Height: opts.Height}
+			minSize := mygo.Size{Width: opts.MinWidth, Height: opts.MinHeight}
+			if size != tt.size || minSize != tt.minSize {
+				t.Errorf("size = %v, minimum = %v, want %v and %v", size, minSize, tt.size, tt.minSize)
+			}
+		})
+	}
+}
+
 // A dialog is owned by its parent and cannot be minimized; a top-level
 // window, as the file editor's, has no owner, is not modal and can be
 // minimized. Both open centered over the parent.
