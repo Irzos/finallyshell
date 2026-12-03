@@ -130,47 +130,52 @@ func (a *App) listDir(s *Session, dir string, quiet bool) {
 			if s.sftp != sc || f.listRequest != request {
 				return
 			}
-			f.loading = false
-			if err != nil {
-				if !quiet {
-					f.err = &dirError{dir, err}
-					if !a.settings.FilePathBreadcrumbs {
-						f.pathEdit = f.cwd
-					}
-				}
-				return
-			}
-			f.err = nil
-			f.setEntries(dir, entries)
-			if f.reveal != "" && !slices.ContainsFunc(f.shown, func(e remotefs.Entry) bool { return e.Name == f.reveal }) &&
-				slices.ContainsFunc(f.entries, func(e remotefs.Entry) bool { return e.Name == f.reveal }) {
-				// The file just made or renamed doesn't match the search:
-				// show the whole folder rather than hide it.
-				f.closeSearch()
-				f.rows()
-			}
-			if i := slices.IndexFunc(f.shown, func(e remotefs.Entry) bool { return e.Name == f.reveal }); f.reveal != "" && i >= 0 {
-				f.chosen.Clear()
-				f.chosen.Add(f.reveal)
-				f.row = i
-				f.table.ScrollIntoView(i)
-			}
-			f.reveal = ""
-			// Open the tree down to the directory.
-			for p := dir; ; p = path.Dir(p) {
-				f.tree.Open.Add(p)
-				if p == "/" {
-					break
-				}
-			}
-			for p := path.Dir(dir); p != "/" && f.subdirs[p] == nil; p = path.Dir(p) {
-				a.loadSubdirs(s, p)
-			}
-			if dir != "/" && f.subdirs["/"] == nil {
-				a.loadSubdirs(s, "/")
-			}
+			a.dirLoaded(s, dir, entries, err, quiet)
 		})
 	}()
+}
+
+func (a *App) dirLoaded(s *Session, dir string, entries []remotefs.Entry, err error, quiet bool) {
+	f := &s.files
+	f.loading = false
+	if err != nil {
+		if !quiet {
+			f.err = &dirError{dir, err}
+			if !a.settings.FilePathBreadcrumbs {
+				f.pathEdit = f.cwd
+			}
+		}
+		return
+	}
+	f.err = nil
+	f.setEntries(dir, entries)
+	if f.reveal != "" && !slices.ContainsFunc(f.shown, func(e remotefs.Entry) bool { return e.Name == f.reveal }) &&
+		slices.ContainsFunc(f.entries, func(e remotefs.Entry) bool { return e.Name == f.reveal }) {
+		// The file just made or renamed doesn't match the search:
+		// show the whole folder rather than hide it.
+		f.closeSearch()
+		f.rows()
+	}
+	if i := slices.IndexFunc(f.shown, func(e remotefs.Entry) bool { return e.Name == f.reveal }); f.reveal != "" && i >= 0 {
+		f.chosen.Clear()
+		f.chosen.Add(f.reveal)
+		f.row = i
+		f.table.ScrollIntoView(i)
+	}
+	f.reveal = ""
+	// Open the tree down to the directory.
+	for p := dir; ; p = path.Dir(p) {
+		f.tree.Open.Add(p)
+		if p == "/" {
+			break
+		}
+	}
+	for p := path.Dir(dir); p != "/" && f.subdirs[p] == nil; p = path.Dir(p) {
+		a.loadSubdirs(s, p)
+	}
+	if dir != "/" && f.subdirs["/"] == nil {
+		a.loadSubdirs(s, "/")
+	}
 }
 
 // refreshIfShowing lists dir again when the session shows it.

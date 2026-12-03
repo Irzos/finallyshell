@@ -148,7 +148,7 @@ func (a *App) cancelTransfer(t *transferJob) {
 func (a *App) canRetry(t *transferJob) bool {
 	s := t.sess
 	return (t.state == transferFailed || t.state == transferCanceled) &&
-		slices.Contains(a.sessions, s) && s.status == statusConnected && s.sftp != nil &&
+		a.isOpen(s) && s.status == statusConnected && s.sftp != nil &&
 		(!t.archive || s.client != nil) &&
 		(t.sourceDir == "" || a.transfers.clipboardRefs[t.sourceDir] > 0)
 }

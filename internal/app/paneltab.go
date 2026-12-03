@@ -139,6 +139,12 @@ func (a *App) openPanelWindow(s *Session, tab int) {
 // panelWindowView is the window of the panel row p: its session's bottom
 // panel, on p's tab, and the dialogs the panel raises.
 func (a *App) panelWindowView(c *ui.Context, p *Session) {
+	a.inWindowOf(p, func() { a.buildPanelWindow(c, p) })
+}
+
+// buildPanelWindow is panelWindowView with the window of p's session in
+// use.
+func (a *App) buildPanelWindow(c *ui.Context, p *Session) {
 	a.drawing = p
 	defer func() {
 		a.stopUnseenPolls()
@@ -167,17 +173,19 @@ func (a *App) panelWindowClosed(p *Session) {
 // dropPanelRow takes the panel row p out of the list, the selected row
 // staying selected.
 func (a *App) dropPanelRow(p *Session) {
-	i := slices.Index(a.sessions, p)
-	if i < 0 {
-		return
-	}
-	a.sessions = slices.Delete(a.sessions, i, i+1)
-	if a.active >= i && a.active > 0 {
-		a.active--
-	}
-	if len(a.sessions) == 0 {
-		a.active = -1
-	}
+	a.inWindowOf(p, func() {
+		i := slices.Index(a.sessions, p)
+		if i < 0 {
+			return
+		}
+		a.sessions = slices.Delete(a.sessions, i, i+1)
+		if a.active >= i && a.active > 0 {
+			a.active--
+		}
+		if len(a.sessions) == 0 {
+			a.active = -1
+		}
+	})
 }
 
 // closePanelWindow closes the window of the panel row p, and its row.
@@ -223,7 +231,13 @@ func (a *App) dialogHere(s *Session) bool {
 	if a.drawing != nil {
 		return p == a.drawing
 	}
-	return p == nil
+	// The main window that has s; the first one for a session closed
+	// since, whose dialog still closes there.
+	w := a.winOf(s)
+	if w == nil {
+		w = a.wins[0]
+	}
+	return p == nil && w == a.mainWin
 }
 
 // panelCornerButtons are the buttons at the right end of the bottom

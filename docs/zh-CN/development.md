@@ -168,10 +168,11 @@ tools/natives/       CI 跑测试前先下载 libghostty-vt，最多重试五分
 tools/release/       发布用的工具：从 CHANGELOG.md 读出下一个版本号和更新说明，按提交列出草稿，算出预览版的版本号，收集第三方许可证（notices/ 是以二进制打包的库的许可证）
 tools/screenshots/   从 internal/app 的测试重新生成 docs/screenshots/ 里的 README 截图
 internal/
-  config/            主机和文件夹（hosts.json）、设置的读写，背景图片的副本，配置目录；proxy.go 是代理设置和跳板机链（找循环）；tunnels.go 是隧道设置；keys.go 是退格键和删除键发送什么；sync.go 是“同步”页的设置、哪些设置要同步、sync-state.json 和同步前 hosts.json 的副本；history.go 是命令输入框的历史文件，以及读取 bash 和 zsh 的历史文件；quickcommands.go 是“命令”页的 quickcommands.json；cmdeditor.go 是命令编辑器的 commandeditor.txt；localshell.go 把本地终端程序（localShell）分成参数
+  config/            主机和文件夹（hosts.json）、设置的读写，背景图片的副本，配置目录；proxy.go 是代理设置和跳板机链（找循环）；tunnels.go 是隧道设置；keys.go 是退格键和删除键发送什么；sshkeys.go 是密钥管理的 keys.json；sync.go 是“同步”页的设置、哪些设置要同步、sync-state.json 和同步前 hosts.json 的副本；history.go 是命令输入框的历史文件，以及读取 bash 和 zsh 的历史文件；quickcommands.go 是“命令”页的 quickcommands.json；cmdeditor.go 是命令编辑器的 commandeditor.txt；localshell.go 把本地终端程序（localShell）分成参数
   cloudsync/         通过用户自己的存储同步：crypto.go 加密文件（Argon2id、AES-256-GCM），merge.go 做三方合并，sync.go 读取、合并、写回（冲突时重试）；gist.go、webdav.go、s3.go 是各个服务（s3.go 手写 SigV4 签名），remotehttp.go 是它们共用的 HTTP 代码
   importer/          读其他客户端的连接：importer.go 是来源列表（readers）、读出的连接和问题、文本解码（UTF-8、UTF-16、GB18030）、判重、按文件夹导入；finalshell.go 找 FinalShell 的目录、读 conn 里的连接和文件夹；xshell.go 找 Xshell 的 Sessions 文件夹、读 .xsh 会话文件和 .xts 导出文件；securecrt.go 找 SecureCRT 的配置目录、读它 Sessions 文件夹里的 .ini 文件；mobaxterm.go 找 MobaXterm.ini、读里面的书签段，以及 .mxtsessions 和 .moba 导出文件；sshconfig.go 读 OpenSSH 的 ~/.ssh/config（Host 块和通配模式、Include、ProxyJump）；table.go 读 CSV 文件或 .xlsx 第一个工作表里的服务器列表，.xlsx 由自己写的 xlsx.go 读（archive/zip 和 encoding/xml，有防 zip 炸弹的限制）；testdata 是编造的样例
-  sshx/              SSH 连接、认证、known_hosts、给终端用的 Conn；proxy.go 是经过 SOCKS5、HTTP CONNECT 和跳板机连接；forward.go 是端口转发（-L/-R/-D）和 SOCKS5 服务端
+  sshx/              SSH 连接、认证、known_hosts、给终端用的 Conn；proxy.go 是经过 SOCKS5、HTTP CONNECT 和跳板机连接；forward.go 是端口转发（-L/-R/-D）和 SOCKS5 服务端；keyinfo.go 读出私钥的类型、长度和指纹，拒绝公钥和其他文件
+  keystore/          密钥管理的私钥在凭据存储里的存法：分成每条最多 2,048 字节的几条，最后写清单（见 configuration.md 的“密钥管理的私钥”）
   termenc/           终端的连接在服务器的编码（GBK、Big5……）和终端读的 UTF-8 之间转换
   sshtest/           测试用的进程内 SSH 服务器：密码登录、记下读到内容的空 shell、端口转发、MaxSessions 限制，StartSFTP 还提供 SFTP（本机文件系统）
   monitor/           服务器状态采集和解析；net.go 是每个网卡的网速和历史，以及选中网卡的合计；netstat.go 是网络页的 socket（ss，或 /proc/net 和 /proc/<pid>/fd）、速度和行；trace.go 是通过 exec 通道的路由追踪（NextTrace 的 RAW 输出、traceroute、tracepath）；shelldir.go 从 /proc 读连接上的一个 shell（连接上有几个时，读哪个由 ShellPick 指定）：它的目录和前台程序；agents.go 判断程序是哪个编程智能体
@@ -181,7 +182,11 @@ internal/
   fileicons/         VS Code 文件图标主题：读 VSIX 和扩展目录、按名字找图标、字体转换、安装和查找已装的主题；bundled/ 是内置的 Material 和 Seti，languages_gen.go 是 VS Code 的语言表，internal/gen 生成它们
   widgets/           可复用的小控件：图标按钮、用量条、折线图、表单行、左侧导航加页面（nav.go）
   app/               界面和状态
-    app.go           App 状态、整体布局、打开/关闭会话
+    app.go           App 状态、打开/关闭会话
+    layout.go        主窗口布局的模型：可移动的各块、每块能去的位置、移动一块（交换，再去第一个空位）、预设、从设置和旧文件读出布局
+    layoutview.go    按布局搭出主窗口：各栏、终端和终端下方的位置、最小尺寸、窗口窄时把各栏收窄
+    rightcolumn.go   终端右边的一栏：宽度、在右栏隐藏的面板、右键菜单的移到右边和移回
+    options_layout.go 选项的“布局”页：缩略图和拖动、下拉框、预设、恢复默认
     session.go       一个会话：连接、终端、监控、SFTP；错误信息的翻译
     sidebar.go       左侧：监控面板、竖向会话列表
     conntree.go      左侧面板的“连接”页：两页之间的切换、连接管理器的树（只有一列）、记住展开的文件夹
@@ -240,6 +245,11 @@ internal/
     options_font.go、options_colors.go、options_background.go
                      “终端 › 字体”“配色”“背景图片”三页和它们的预览
     editor.go        连接编辑器窗口：a.newConnection()、a.editConnection(h)，校验和保存
+    editor_keys.go   编辑器的“密钥”下拉框：密钥管理里的私钥、“私钥文件”、这台电脑上没有的私钥
+    manager_toolbar.go 连接管理器的工具栏：按量出的按钮宽度先缩窄文件夹筛选和搜索框，再把按钮收进溢出菜单
+    keymanager.go    密钥管理窗口：列表、详情那一行、删除私钥
+    keyimport.go     密钥管理的“导入密钥”“编辑密钥”对话框：读文件、检查、写凭据存储和 keys.json
+    sshkeys.go       密钥管理的私钥：哪些主机在用、连接时在界面线程之外读取、缺少私钥的错误
     editor_proxy.go  连接编辑器的“代理”页
     editor_tunnels.go 连接编辑器的“隧道”页：表格和添加/编辑对话框
     proxy.go         经过代理和跳板机连接：拨号用的选项、连接前要问的密码、各跳错误的翻译
@@ -248,6 +258,7 @@ internal/
     secrets.go       记住密码：凭据存储的键、后台读写队列、“记住密码”、密码框、彻底删除和复制连接时的密码
     closing.go       关闭主窗口、退出时做什么：隐藏到托盘、先确认
     windows.go       子窗口：按种类打开/聚焦/关闭，重绘所有窗口
+    mainwin.go       一个主窗口的状态（mainWin：它的会话、选中的行、左侧面板的页、底部面板的标签、它的对话框），App 嵌入当前使用的那个：a.in(w, fn)、inWindowOf(s, fn)、everySession、isOpen
     format.go        大小、速度、延迟的格式化
 ```
 
@@ -255,9 +266,9 @@ internal/
 
 ## 子窗口
 
-和 FinalShell 一样，设置这类对话框是独立的窗口（MyGo 的子窗口，`WindowOptions.Parent`），不是主窗口里的浮层。目前有选项窗口、连接管理器、连接编辑器和“导入连接”窗口，都是主窗口的子窗口，例外是从连接管理器打开的连接编辑器和导入窗口：它们是连接管理器的模态子窗口，和 FinalShell 一样。文件编辑器和面板的窗口用同一套代码打开，但它们是顶层窗口（下面的 `TopLevel`），因为要在里面工作很久。这样做的结果：
+和 FinalShell 一样，设置这类对话框是独立的窗口（MyGo 的子窗口，`WindowOptions.Parent`），不是主窗口里的浮层。目前有选项窗口、连接管理器、连接编辑器和“导入连接”窗口，都是主窗口的子窗口，例外是从连接管理器打开的连接编辑器和导入窗口：它们是连接管理器的模态子窗口，和 FinalShell 一样。密钥管理窗口也是连接管理器的模态子窗口，它的“导入密钥”“编辑密钥”对话框又是密钥管理窗口的模态子窗口（680×470 和 560×430，在 macOS 上每个 sheet 都放得进它的父窗口）。文件编辑器和面板的窗口用同一套代码打开，但它们是顶层窗口（下面的 `TopLevel`），因为要在里面工作很久。这样做的结果：
 
-- macOS 上编辑器是连接管理器的 sheet，盖在连接管理器上，不挡主窗口。sheet 没有标题栏，所以模态窗口在 macOS 上把标题（“编辑连接”或“新建连接”）显示在窗口顶部（`windows.go` 的 `sheets`）。连接管理器默认 900×640，比编辑器大，sheet 放得下。
+- macOS 上编辑器是连接管理器的 sheet，盖在连接管理器上，不挡主窗口。sheet 没有标题栏，所以模态窗口在 macOS 上把标题（“编辑连接”或“新建连接”）显示在窗口顶部（`windows.go` 的 `sheets`）。连接管理器默认 1000×640，比编辑器大，sheet 放得下。
 - Windows 上只禁用连接管理器，主窗口照常可用。
 - Linux（GTK）上模态窗口会挡住本程序所有窗口，编辑器开着时主窗口的终端也不能输入。FinalShell 自己的对话框（Swing 默认的应用级模态）也是这样，编辑一个连接的时间很短，所以接受。
 - 从主窗口打开的编辑器（新标签页上的“新建连接”）仍然是主窗口的普通子窗口，不管连接管理器开没开，免得在 macOS 上变成另一个窗口（可能在后面）的 sheet。
@@ -266,6 +277,7 @@ internal/
 
 - 每种窗口（`WindowKind`）同时只开一个：`a.openWindow(spec, view)` 在已经打开时只把它提到前面。`WindowSpec` 写标题（locales 里的函数，切换语言时重新取）、内容区大小、最小尺寸、父窗口（默认主窗口）和是否模态。`TopLevel` 让它成为和主窗口并排的窗口，而不是子窗口：没有所有者，不是模态，可以最小化，点哪个窗口哪个就到前面。文件编辑器和面板的窗口是顶层窗口；它们的询问画在自己的视图里，不会开在它们后面。
 - 窗口里按 Esc（macOS 上还有 Cmd+W）或调用 `a.closeWindow(kind)` 关闭。关闭父窗口会一起关闭它的子窗口；关闭主窗口会关闭所有子窗口，MyGo 不会跟着关掉的顶层窗口由主窗口关闭时调用的 `App.CloseAll` 关闭。`WindowSpec.OwnKeys` 把 Esc 和 Cmd+W 留给窗口自己（文件编辑器用 Cmd+W 关闭标签）。`CloseRequested` 在用户点关闭按钮时先问窗口，返回 false 就不关（编辑器有没保存的修改时先问），程序自己关窗口不问。`Closed` 在窗口关掉后调用。标题变了（编辑器换了标签）调用 `Platform.RetitleWindow`。
+- 一个主窗口的状态是一个 `mainWin`（`mainwin.go`），`App` 嵌入当前使用的那个：`a.sessions`、`a.active`、`a.bottomTab` 等等是正在构建视图的那个窗口的（`viewOf`），不在视图里时是第一个窗口的。现在只有一个主窗口，这样拆是为了以后开更多。不是主窗口视图的代码要改某个会话所在窗口显示的内容时（比如 goroutine 投递的工作），用 `a.inWindowOf(s, fn)`；“所有会话”用 `a.everySession()`，“它还开着吗”用 `a.isOpen(s)`，不要写 `slices.Contains(a.sessions, s)`。
 - 所有窗口共用一个 `App`，都在 UI 线程上。一个窗口只会在自己的输入之后重绘。改了别的窗口也显示的状态（保存的主机、设置）之后调用 `a.redraw()`，重绘所有窗口。`App.post` 投递的工作做完也会重绘所有窗口。
 - 测试里 `fakePlatform` 记下打开的窗口，`p.show(t, kind)` 用一个单独的 `ui.Tester` 画出它的内容。
 

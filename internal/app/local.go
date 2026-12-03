@@ -70,7 +70,7 @@ func (s *Session) historyID() string {
 // openLocal opens a local terminal in tab, a new tab, or at the end of
 // the list for nil, selected as a new session is (Settings.NoAutoSelectTab).
 func (a *App) openLocal(tab *Session) {
-	if tab != nil && tab.isNewTab() && !tab.isPanelTab() && slices.Contains(a.sessions, tab) {
+	if tab != nil && tab.isNewTab() && !tab.isPanelTab() && a.isOpen(tab) {
 		tab.local = true
 		a.active = slices.Index(a.sessions, tab)
 		a.connectLocal(tab)
@@ -207,7 +207,7 @@ func (a *App) localShellOption(c *ui.Context) {
 // localQuitCounts are the sessions quitting ends: servers' connected or
 // connecting, and local terminals whose program runs.
 func (a *App) localQuitCounts() (remote, local int) {
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		if s.status != statusConnected && s.status != statusConnecting {
 			continue
 		}

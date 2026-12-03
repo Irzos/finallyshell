@@ -158,7 +158,7 @@ func skippedLinesOf(c *ui.Context, s remotefs.SkippedLinks) {
 func (a *App) canRetryOverSFTP(t *transferJob) bool {
 	s := t.sess
 	return t.archive && t.state == transferFailed &&
-		slices.Contains(a.sessions, s) && s.status == statusConnected && s.sftp != nil
+		a.isOpen(s) && s.status == statusConnected && s.sftp != nil
 }
 
 // retryOverSFTP replaces the failed archive transfer t with plain SFTP

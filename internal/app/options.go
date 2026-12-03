@@ -21,6 +21,7 @@ var optionsWindow = WindowSpec{
 // The pages of the options window.
 const (
 	pageGeneral    = "general"
+	pageLayout     = "layout"
 	pageTransfers  = "transfers"
 	pageTerminal   = "terminal"
 	pageMouse      = "terminal/mouse"
@@ -53,6 +54,10 @@ var optionPages = []optionPage{
 	{
 		id: pageGeneral, title: locales.OptionsGeneral,
 		view: (*App).generalPage,
+	},
+	{
+		id: pageLayout, title: locales.OptionsLayout,
+		view: (*App).layoutPage,
 	},
 	{
 		id: pageTransfers, title: locales.OptionsTransfers,

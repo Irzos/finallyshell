@@ -53,7 +53,7 @@ func TestCloseAllMenu(t *testing.T) {
 	panelWin(t, a, p, web, tabProcesses)
 	tt.Frame()
 
-	only := []string{locales.CloseAllSessions()}
+	only := []string{locales.CloseAllSessions(), "-", locales.LayoutMenuItem()}
 	if got, want := rowNames(a), []string{"web-1", "web-1 | Processes", "db-1", locales.NewTab()}; !slices.Equal(got, want) {
 		t.Fatalf("rows %q, want %q", got, want)
 	}
@@ -281,7 +281,7 @@ func TestCloseAllShots(t *testing.T) {
 			p.tt = tt
 			tt.Frame()
 			tt.RightClickAt(blankSpot(tt))
-			if got := tt.Menu(); !slices.Equal(got, []string{locales.CloseAllSessions()}) {
+			if got := tt.Menu(); !slices.Equal(got, []string{locales.CloseAllSessions(), "-", locales.LayoutMenuItem()}) {
 				t.Fatalf("menu %q", got)
 			}
 			saveShot(t, tt, "close-all-blank-"+lang+".png")

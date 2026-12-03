@@ -30,7 +30,10 @@ const WindowManager WindowKind = "manager"
 var managerSpec = WindowSpec{
 	Kind:  WindowManager,
 	Title: locales.ManagerTitle,
-	Width: 900, Height: 640,
+	// Wide enough for the toolbar's buttons, Keys included, with room to
+	// spare for wider fonts (TestManagerToolbarFits): narrower, they go
+	// into its overflow menu.
+	Width: 1000, Height: 640,
 	MinWidth: 680, MinHeight: 420,
 }
 
@@ -75,6 +78,9 @@ type managerState struct {
 	// notice says how the last import went, until the manager closes.
 	notice func() string
 	over   managerItem // the row a drag was over in the last frame
+	// sideW are the folder filter's and the search field's widths last
+	// laid out (manager_toolbar.go).
+	sideW [2]float32
 }
 
 // managerPrompt asks for a name, of a new folder or for a rename.
@@ -325,7 +331,13 @@ func (a *App) managerView(c *ui.Context) {
 
 func (a *App) managerToolbar(c *ui.Context) {
 	m := &a.manager
-	ui.Row(c).Gap(10).Padding(8, 10).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Gap(10).Padding(8, 10).AlignItems(ui.Center)
+	filterW, searchW := managerSideWidths(row.Bounds().W)
+	if filterW != m.sideW[0] || searchW != m.sideW[1] {
+		m.sideW = [2]float32{filterW, searchW}
+		c.Invalidate() // laid out again with them
+	}
+	row.Children(func() {
 		ui.Toolbar(c, func() {
 			// A tool shows its icon, and short when it is not "".
 			toolText := func(icon, label, short string) ui.Element {
@@ -361,6 +373,9 @@ func (a *App) managerToolbar(c *ui.Context) {
 			if toolText("import", locales.ImportTitle(), locales.Import()).Clicked() {
 				a.openImport()
 			}
+			if toolText("key-round", locales.KeyManagerTitle(), locales.KeyManagerShort()).Clicked() {
+				a.openKeyManager()
+			}
 		}).Label(locales.ManagerTitle()).Grow(1).MinWidth(0)
 		ui.Checkbox(c, &m.showDeleted, locales.ShowDeleted())
 		labels, ids := []string{locales.FilterAll()}, []string{""}
@@ -375,10 +390,10 @@ func (a *App) managerToolbar(c *ui.Context) {
 				chosen = label
 			}
 		}
-		if ui.Select(c, &chosen, labels).Label(locales.FolderFilter()).Width(150).Changed() {
+		if ui.Select(c, &chosen, labels).Label(locales.FolderFilter()).Width(filterW).Changed() {
 			m.filter = ids[max(slices.Index(labels, chosen), 0)]
 		}
-		search := ui.SearchField(c, &m.query).Placeholder(locales.SearchHosts()).Label(locales.SearchHosts()).Width(220)
+		search := ui.SearchField(c, &m.query).Placeholder(locales.SearchHosts()).Label(locales.SearchHosts()).Width(searchW)
 		if search.Changed() {
 			a.searchChanged(m)
 		}

@@ -133,18 +133,18 @@ type Platform interface {
 	SetAutomaticUpdateChecks(on bool)
 }
 
-// App is the state of the window.
-type App struct {
-	plat     Platform
-	settings config.Settings
-
-	hosts     *config.Store     // deleted hosts included: lists show hosts.Live()
-	passwords map[string]string // by host ID: what the host logs in with, this run
-	secrets   secretStore       // the system's credential store (secrets.go)
-	sessions  []*Session        // new tabs included
-	active    int
-	sessList  ui.ListState
-	start     startState // the start page shown while no row is selected
+// mainWin is the state of one main window: its sessions and what it
+// shows of them. The app has one for each main window (App.wins) and
+// embeds the one in use, so a.sessions, a.active and the rest are those of
+// the window whose view is being built or whose input is handled
+// (App.in); outside a window's view, the first one's. What the windows
+// share, as the hosts, the settings, the transfers and the dialogs' own
+// windows, stays in App. See mainwin.go.
+type mainWin struct {
+	sessions []*Session // new tabs included
+	active   int
+	sessList ui.ListState
+	start    startState // the start page shown while no row is selected
 
 	rename renameState // the session row being renamed (rename.go)
 	// notices are toasts asked for between frames, as by a goroutine,
@@ -155,31 +155,73 @@ type App struct {
 	// (paneview.go): nil while none is.
 	moving     *pane
 	movingLine string
-
-	sideWidth   float32
-	monitorPct  float32
-	terminalPct float32
-	treeWidth   float32
-	bottomTab   int // tabFiles, tabTransfers, …
-	termFont    terminal.Font
-	termTheme   *terminal.Theme
-	look        appearance // the rest of the terminal's look
-
+	bottomTab  int // tabFiles, tabTransfers, …
 	// bottomHidden collapses the bottom panel to its tabs (panelhide.go).
 	bottomHidden bool
 	// panelTabsScroll is how far the bottom panel's tabs are scrolled
 	// sideways, where they do not fit.
 	panelTabsScroll ui.ScrollState
-	// bottomSide is where the bottom panel is: "" under the terminal,
-	// config.PanelRight in the right column (rightcolumn.go), rightWidth
-	// wide. rightMonitorPct is the monitor's share of the column when
-	// both are there.
-	bottomSide      string
+	// mainW and mainH are the main window's size as it was last drawn,
+	// which the Layout page's thumbnail follows.
+	mainW, mainH float32
+	// The left panel's page, and the tree of the Connections page
+	// (conntree.go).
+	left     leftPanel
+	connTree managerState
+
+	// The password prompt: the password a connection takes (a saved
+	// host's, a jump host's or a proxy's), or a key's passphrase, and
+	// what to do once it is entered (see proxy.go and secrets.go).
+	pwOpen     bool
+	pwNeed     *secretNeed
+	pwThen     func()
+	pwCancel   func() // on Cancel, for "Connect all" (connectall.go)
+	pwText     string
+	pwRemember bool  // "Remember password"
+	pwErr      error // why the last one did not work, or nil
+
+	// Asking whether to close a session (closing.go).
+	askingCloseSession bool
+	// The System info popover.
+	sysInfo sysInfoPopover
+	// Full screen, which shows the terminal alone (fullscreen.go).
+	fullScreen fullScreenState
+	// Where the command bar and the Commands tab send (sendtarget.go):
+	// never saved, the current session at every start.
+	sendTo sendTarget
+}
+
+// App is the state of the window.
+type App struct {
+	// The main window in use, and all of them, the first one first
+	// (mainwin.go).
+	*mainWin
+	wins []*mainWin
+
+	plat     Platform
+	settings config.Settings
+
+	hosts     *config.Store     // deleted hosts included: lists show hosts.Live()
+	passwords map[string]string // by host ID: what the host logs in with, this run
+	secrets   secretStore       // the system's credential store (secrets.go)
+
+	sideWidth   float32
+	monitorPct  float32
+	terminalPct float32
+	treeWidth   float32
+	termFont    terminal.Font
+	termTheme   *terminal.Theme
+	look        appearance // the rest of the terminal's look
+
+	// layout is where the server monitor, the session list and the
+	// bottom panel are (layout.go, layoutview.go). rightWidth is the
+	// right column's width (rightcolumn.go), and rightMonitorPct its top
+	// block's share of its height when both its places are taken.
+	layout          arrangement
 	rightWidth      float32
 	rightMonitorPct float32
-	// monitorSide is where the server monitor is: "" over the session
-	// list, config.PanelRight on top of the right column.
-	monitorSide string
+	// The Layout page's drag (options_layout.go).
+	layoutUI layoutPageState
 
 	// The pane sizes changed since they were saved, last at layoutAt.
 	layoutDirty bool
@@ -193,13 +235,14 @@ type App struct {
 	// The connection manager's window.
 	manager managerState
 
-	// The left panel's page, and the tree of the Connections page
-	// (conntree.go).
-	left     leftPanel
-	connTree managerState
-
 	// The connection editor's fields, while its window is open.
 	editor *connEditor
+
+	// The key manager's keys (keys.json), how they are saved, which
+	// tests replace, and its window (sshkeys.go, keymanager.go).
+	keys     *config.KeyRing
+	saveKeys func(*config.KeyRing) error
+	keyUI    keyManagerState
 
 	// The import window's state (import.go); its sources,
 	// allImportSources() unless tests replace them, and the kind of the
@@ -207,17 +250,6 @@ type App struct {
 	imp           *importState
 	importSources []importSource
 	importKind    importer.Kind
-
-	// The password prompt: the password a connection takes (a saved
-	// host's, a jump host's or a proxy's), or a key's passphrase, and
-	// what to do once it is entered (see proxy.go and secrets.go).
-	pwOpen     bool
-	pwNeed     *secretNeed
-	pwThen     func()
-	pwCancel   func() // on Cancel, for "Connect all" (connectall.go)
-	pwText     string
-	pwRemember bool  // "Remember password"
-	pwErr      error // why the last one did not work, or nil
 
 	// The secondary windows that are open.
 	windows map[WindowKind]bool
@@ -234,27 +266,24 @@ type App struct {
 	agentOptionCheck agentCheck
 	// Quitting: asking whether to, or told to go ahead.
 	askingQuit, quitApproved bool
-	askingCloseSession       bool
 
-	// The question before replacing files.
+	// The dialogs of a session's file panel, which the window showing
+	// that panel shows (dialogHere): the question before replacing files.
 	replace *replaceQuestion
 	// The file panel's dialog: a rename, a new folder or file, a delete.
 	fileDlg *fileDialog
 	// What a move by dragging in the file panel could not move.
 	moveReport *fileMoveReport
 
-	// The System info popover, and what reads it (readSysInfo when nil).
-	sysInfo     sysInfoPopover
+	// What reads the System info popover (readSysInfo when nil).
 	readSysInfo sysInfoReader
 
 	// keepAliveUnit is how long a second of the keepalive setting is: a
 	// second when 0, shorter in tests (session.go).
 	keepAliveUnit time.Duration
 
-	// The shortcuts page (shortcutspage.go), and full screen, which shows
-	// the terminal alone (fullscreen.go).
+	// The shortcuts page (shortcutspage.go).
 	shortcutsUI shortcutsPage
-	fullScreen  fullScreenState
 
 	// The file panel's icon theme (fileicons.go), and the home folder,
 	// where editors keep the extensions it lists: homeDir, which tests
@@ -280,10 +309,6 @@ type App struct {
 
 	// The Commands tab's quick commands (quickcmds.go).
 	quickUI quickState
-
-	// Where the command bar and the Commands tab send (sendtarget.go):
-	// never saved, the current session at every start.
-	sendTo sendTarget
 }
 
 // New makes the app's state, with the hosts and settings saved on disk.
@@ -292,10 +317,9 @@ func New(plat Platform) *App {
 		plat:            plat,
 		passwords:       map[string]string{},
 		windows:         map[WindowKind]bool{},
-		active:          -1,
+		mainWin:         newMainWin(),
 		manager:         managerState{row: -1, win: WindowManager},
-		connTree:        managerState{row: -1, win: WindowMain},
-		start:           startState{row: -1},
+		layout:          defaultArrangement,
 		sideWidth:       defaultSideWidth,
 		monitorPct:      defaultMonitorPct,
 		terminalPct:     defaultTerminalPct,
@@ -306,12 +330,15 @@ func New(plat Platform) *App {
 		network:         networkUI{listPct: defaultNetListPct},
 		saveHosts:       config.SaveHosts,
 		saveSettings:    config.SaveSettings,
+		saveKeys:        config.SaveKeys,
 
 		importSources: allImportSources(),
 		home:          homeDir,
 		newRemote:     syncRemote,
 	}
+	a.wins = []*mainWin{a.mainWin}
 	a.hosts, _ = config.LoadHosts()
+	a.keys, _ = config.LoadKeys()
 	a.settings = config.LoadSettings()
 	a.loadAppearance()
 	a.restoreLayout()
@@ -329,8 +356,16 @@ func (a *App) current() *Session {
 	return nil
 }
 
-// View builds the window.
-func (a *App) View(c *ui.Context) {
+// View builds the first main window.
+func (a *App) View(c *ui.Context) { a.viewOf(a.wins[0])(c) }
+
+// viewOf is the view of the main window w: View with w in use.
+func (a *App) viewOf(w *mainWin) func(c *ui.Context) {
+	return func(c *ui.Context) { a.in(w, func() { a.buildMain(c) }) }
+}
+
+// buildMain builds the main window in use.
+func (a *App) buildMain(c *ui.Context) {
 	defer a.stopUnseenPolls()
 	useTheme(c)
 	a.showNotices(c)
@@ -345,8 +380,7 @@ func (a *App) View(c *ui.Context) {
 		a.dialogs(c)
 		return
 	}
-	split := ui.Split(c, &a.sideWidth, func() { a.sidebar(c) }, func() { a.mainArea(c) }).SplitReset(defaultSideWidth).Fill()
-	a.splitMoved(c, split, &a.sideWidth, sidebarLimits)
+	a.mainWindow(c)
 	a.dialogs(c)
 }
 
@@ -360,66 +394,6 @@ func (a *App) cycle(d int) {
 			return
 		}
 	}
-}
-
-// sidebar is the monitor over the session panel, or the session panel
-// alone while the monitor is on the right (rightcolumn.go), monitorPct
-// kept for when it comes back.
-func (a *App) sidebar(c *ui.Context) {
-	ui.Column(c).Fill().Background(colors.sidebar).Children(func() {
-		if a.monitorOnRight() {
-			a.sessionPanel(c)
-			return
-		}
-		split := ui.SplitVerticalPercent(c, &a.monitorPct, func() { a.monitorPanel(c) }, func() { a.sessionPanel(c) }).SplitReset(defaultMonitorPct).Fill()
-		a.splitMoved(c, split, &a.monitorPct, monitorLimits)
-	})
-}
-
-// mainArea is the terminal over the bottom panel, or over its tabs alone
-// while it is collapsed (panelhide.go); the terminal beside the panel in
-// the right column, or beside the strip that shows it while it is hidden
-// (rightcolumn.go); the panel alone while it is maximized, or the terminal
-// alone while the panel is in a window of its own (paneltab.go). With
-// the monitor on the right, the right column holds it too, on top, over
-// the panel when that is there.
-func (a *App) mainArea(c *ui.Context) {
-	var monitor func()
-	if a.monitorOnRight() {
-		monitor = func() { a.rightMonitor(c) }
-	}
-	terminal := func() { a.terminalArea(c) }
-	if a.panelRowOf(a.current()) != nil {
-		a.withRightColumn(c, terminal, monitor, nil)
-		return
-	}
-	if a.panelMaximized() {
-		a.withRightColumn(c, func() { a.bottomPanel(c, &a.bottomTab) }, monitor, nil)
-		return
-	}
-	if a.panelOnRight() {
-		switch {
-		case !a.bottomHidden:
-			a.withRightColumn(c, terminal, monitor, func() { a.bottomPanel(c, &a.bottomTab) })
-		case monitor != nil:
-			a.withRightColumn(c, terminal, func() { a.monitorOverTabs(c) }, nil)
-		default:
-			a.hiddenRightMainArea(c)
-		}
-		return
-	}
-	a.withRightColumn(c, func() { a.terminalOverPanel(c) }, monitor, nil)
-}
-
-// terminalOverPanel is the terminal over the bottom panel, or over its
-// tabs alone while it is collapsed.
-func (a *App) terminalOverPanel(c *ui.Context) {
-	if a.bottomHidden {
-		a.collapsedMainArea(c)
-		return
-	}
-	split := ui.SplitVerticalPercent(c, &a.terminalPct, func() { a.terminalArea(c) }, func() { a.bottomPanel(c, &a.bottomTab) }).SplitReset(defaultTerminalPct).Fill()
-	a.splitMoved(c, split, &a.terminalPct, terminalLimits)
 }
 
 // The bottom panel's tabs, in order: their index in a.bottomTab, a panel
@@ -499,7 +473,7 @@ func (a *App) openSessionIn(tab *Session, h *config.Host) {
 		return
 	}
 	pw := a.passwords[h.ID]
-	if tab != nil && tab.isNewTab() && !tab.isPanelTab() && slices.Contains(a.sessions, tab) {
+	if tab != nil && tab.isNewTab() && !tab.isPanelTab() && a.isOpen(tab) {
 		a.fillTab(tab, h, pw)
 		return
 	}
@@ -512,7 +486,7 @@ func (a *App) openSessionIn(tab *Session, h *config.Host) {
 }
 
 func (a *App) reconnect(s *Session) {
-	if s.isNewTab() || !slices.Contains(a.sessions, s) {
+	if s.isNewTab() || !a.isOpen(s) {
 		return
 	}
 	if s.isLocal() { // its program again, in the same tab
@@ -534,7 +508,10 @@ func (a *App) reconnect(s *Session) {
 
 // closeSession closes the row of s: its session, with its panel window,
 // or a panel row alone, whose window closes, which ends nothing.
-func (a *App) closeSession(s *Session) {
+func (a *App) closeSession(s *Session) { a.inWindowOf(s, func() { a.closeRow(s) }) }
+
+// closeRow is closeSession in the window of s.
+func (a *App) closeRow(s *Session) {
 	if s.isPanelTab() {
 		a.closePanelWindow(s)
 		return
@@ -574,7 +551,7 @@ func (a *App) CloseAll() {
 	if a.replace != nil {
 		a.declineReplace(a.replace)
 	}
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		if s.isPanelTab() {
 			continue // its session's
 		}

@@ -15,6 +15,7 @@ supported. [configuration.md](configuration.md) covers the files on disk;
 - [New tab and quick connect](#new-tab-and-quick-connect)
 - [Local terminal](#local-terminal)
 - [Connection manager](#connection-manager)
+- [Key manager](#key-manager)
 - [Import connections](#import-connections)
   - [From FinalShell](#from-finalshell)
   - [From Xshell](#from-xshell)
@@ -70,8 +71,8 @@ supported. [configuration.md](configuration.md) covers the files on disk;
 
 ## Window layout
 
-The main window follows FinalShell's layout, except that the session tabs
-are vertical:
+By default the main window follows FinalShell's layout, except that the
+session tabs are vertical:
 
 - Top left: the server monitor of the current session.
 - Bottom left: the vertical session list, or, on its other page, the
@@ -80,6 +81,23 @@ are vertical:
 - Top right: the terminal.
 - Bottom right: the Files, Transfers, Tunnels, Processes, Network and
   Commands tabs, which can also open in a tab of their own (see below).
+
+The server monitor, the session list and the bottom panel can move to
+other places; the terminal stays in the middle. There are five places:
+the top and the bottom of a column on the terminal's left, the same in a
+column on its right, which runs the window's full height beside the
+terminal and the panel, and the place under the terminal. The monitor
+and the session list take any place in a column, never the one under the
+terminal; the panel takes the place under the terminal or one in the
+right column, never the left column. A block alone in its column fills
+it, and a column with no block goes away, the terminal taking its width.
+The [Layout page](#layout) of the Options window shows the window and
+moves the blocks; the context menu entries below move the monitor and
+the panel too, and each of those menus, and the one of the session
+list's blank area, ends with "Layout…", which opens that page. Whatever
+moves, the panel's hide, maximize and window buttons, the session list's
+two pages and header buttons, "Close all" in its blank area and the
+monitor's own context menu work in the block's new place.
 
 The bottom panel can collapse to its row of tabs, which stays at the
 bottom, and the terminal takes the rest of the height. The chevron at the
@@ -96,9 +114,11 @@ a panel window are the panel itself and are not affected, and full screen
 shows the terminal alone either way.
 
 The bottom panel can also go on the right of the terminal: "Move panel to
-right side" in the tab row's context menu puts it in a column on the
-right, full height, with the terminal and its command bar on the left;
-"Move panel to bottom" puts it back. The column is 460 DIPs wide by
+right side" in the tab row's context menu puts it at the bottom of the
+right column, full height when it is alone there, with the terminal and
+its command bar on the left; "Move panel to bottom" puts it back under
+the terminal. A block already in that place moves as on the Layout page
+(see there). The column is 460 DIPs wide by
 default and keeps its width when the window is resized, the terminal
 taking the difference. Its tabs scroll sideways where they do not fit
 (with the mouse wheel over them, a touchpad, or the keyboard), and so do
@@ -111,9 +131,10 @@ panel's tabs show it again, as at the bottom. The side is kept in
 full screen is unchanged.
 
 The server monitor can go on the right too: "Move to right side" at the
-top of its context menu puts it in the same column, and "Move to left
-side" puts it back. The session list then fills the left column, and the
-monitor's old height there comes back with it. With the bottom panel
+top of its context menu puts it at the top of the same column, and "Move
+to left side" puts it back at the top of the left column; a block already
+there moves as on the Layout page. The session list then fills the left
+column, and the monitor's old height there comes back with it. With the bottom panel
 under the terminal, the monitor has the column alone, full height, next
 to the terminal and the panel. With the panel on the right as well, the
 monitor is on top and the panel below, with a divider between them.
@@ -123,6 +144,12 @@ monitor takes the height; a click on a tab opens the panel on it. The
 monitor follows the current session wherever it is, and a maximized
 panel has it beside it. The side is kept in
 `settings.json`; full screen shows the terminal alone.
+
+In the same way the session list can go to the right column, alone or
+above or below the monitor or the panel, and the session list can go
+above the monitor in the left column. Hidden beside another block in the
+right column, the panel collapses to its row of tabs in its own place,
+top or bottom, and the other block takes the height.
 
 ## Sessions and tabs
 
@@ -474,6 +501,8 @@ Toolbar:
   selected, in the folder that connection is in.
 - Collapse all, Expand all.
 - Import: import connections from another client (see below).
+- Keys ("Key manager"): the private keys connections choose by name (see
+  [Key manager](#key-manager)).
 - Show deleted.
 - A folder filter: "All", or only one folder.
 - A search box.
@@ -559,6 +588,79 @@ connection manager shows and selects the connection right away.
 
 The main window's [Connections page](#connections-page) shows the same
 tree, and what changes in one shows in the other at once.
+
+## Key manager
+
+"Keys" in the connection manager's toolbar opens the key manager, a
+window modal to the connection manager. A private key is imported once,
+with its passphrase, into the system's credential store (the Keychain on
+macOS, the Credential Manager on Windows, the Secret Service on Linux);
+connections then choose it by name. The original file is not needed
+afterwards: it can be moved or deleted. Keys are not in `hosts.json`
+and are not synced (see [Keys of the key manager](configuration.md#keys-of-the-key-manager)).
+
+The window lists the keys by name, with their type (RSA, ECDSA, ED25519)
+and length. Under the list, the chosen key's SHA256 fingerprint (the
+same as `ssh-keygen -l` and the server's `authorized_keys` show; the
+whole one is its tooltip), whether it has a passphrase, and how many
+connections use it. Beside it are Import…, Edit and Delete; Edit and
+Delete are disabled while no key is chosen, and double-clicking a key is
+Edit. There is only a Close button: each change takes effect in its own
+dialog. With no key the list says "No keys yet. Click “Import…” to add
+one."
+
+**Import…** opens "Import key": the private key file, typed or chosen
+with "Browse…", whose type, length and whether it has a passphrase show
+under it as soon as it is read; a name, filled in from the file name
+(without `.pem`, `.key`), which no other key may have; and the
+passphrase, only for a key that has one, which is required and checked
+when Import is pressed: a wrong one says "Wrong passphrase for the
+private key" under the field and the dialog stays open. The app reads
+what it reads for key files: OpenSSH keys and PEM keys (RSA, ECDSA,
+Ed25519, DSA), with or without a passphrase. Refused, with the reason
+under the field: a public key or a certificate ("This is a public key"),
+a file that is no key the app can read (PuTTY `.ppk` files included, as
+key file logins do not read them either), a file larger than 64 KB, and
+a key already imported, whose name the message gives (keys are compared
+by fingerprint; a PEM key with a passphrase is compared once its
+passphrase is given).
+
+**Edit** opens the same dialog as "Edit key": the name can change, and
+"Replace with" takes another key file (key rotation), with its passphrase
+if it has one. Connections refer to a key by its ID, so both apply at
+once to every connection using it; replacing the content also gives
+those connections the new fingerprint, which their copies on other
+devices follow. When the change cannot be saved, the dialog stays open
+with the error, and a replaced key gets its old content back.
+
+**Delete** asks first. When connections use the key, the question says
+how many and names them, as they will not be able to log in; it then
+deletes the key from the credential store, then from the list.
+
+In the [connection editor](#ssh-connection) a connection that logs in
+with a private key has a **Key** select: the keys by name, with their
+type and length, and, last, "Key file", which brings back the key file
+row with its passphrase, as before. With a key chosen there is no
+passphrase or "Remember passphrase": the passphrase is kept with the
+key. A new connection starts on the first key, or on "Key file" when
+there is none. Connections that use a key file keep it: nothing is
+migrated, and the importers make key file connections as before. Jump
+hosts are saved connections too, and choose their key the same way.
+
+A connection whose key this computer does not have, because it was
+deleted or because the connection came by sync from another computer,
+says so: the select shows "Key not found" in red, with "This computer
+does not have this key (SHA256:…)" under it. It is a warning: OK still
+saves the rest of the connection, and keeps its key as it was unless
+another key or "Key file" is chosen. Connecting fails at once with
+"This computer does not have the private key of “name”", without asking
+for anything. Importing a key with the same fingerprint, here or on
+that computer, makes the connection work again without editing it.
+
+The key is read from the credential store as a connection starts, off
+the UI thread; its bytes are zeroed once logging in has parsed them.
+Where the system has no credential store, the key manager says that
+keys cannot be imported, and Import… is disabled.
 
 ## Import connections
 
@@ -911,10 +1013,21 @@ on the left and OK and Cancel at the bottom.
 
 - Name, Host, Port, Notes (several lines).
 - Method (Password, Private key or SSH agent), User, then either
-  Password, or the Private key file ("Browse…" chooses it) and its
-  Passphrase.
-- "Remember password" ("Remember passphrase" for a private key), on by
+  Password, or, for a private key, the Key select: a key of the
+  [key manager](#key-manager), or "Key file", which shows the key file
+  ("Browse…" chooses it) and its Passphrase.
+- "Remember password" ("Remember passphrase" for a key file), on by
   default.
+- "Login command" defaults to "None". Choose a quick command saved in the
+  Commands panel to send its current contents once to the first interactive
+  terminal when you open the session or reconnect manually. Multi-line
+  commands follow the saved command's Enter setting. If the command is
+  missing on this machine, its choice stays visible and nothing is sent.
+  With terminal directory following enabled, the Files panel follows a
+  directory change such as `cd /srv/app` while that terminal has focus.
+  Use this for hosts that open a shell. A session that opens a menu or
+  password prompt receives the command as input there. Quick commands are
+  stored in plain text, so keep passwords and tokens out of them.
 - "Enable exec channel (server monitor)".
 
 Errors are shown under the field they belong to.
@@ -2218,8 +2331,8 @@ commands, and opening the editor in a window of its own.
 
 ## Options window
 
-The gear button next to the "Sessions" title at the bottom left opens the
-Options window. As in FinalShell, it has a tree of pages on the left and
+The gear button next to the "Sessions" title in the session list's
+header (at the bottom left by default) opens the Options window. As in FinalShell, it has a tree of pages on the left and
 the page on the right. Every option is saved to `settings.json` as soon as
 it changes, and takes effect at once, except for the two Mouse options
 noted below and the keepalive interval and SSH agent address, which
@@ -2276,6 +2389,44 @@ file icon theme page under [File icon themes](#file-icon-themes).
 
 See [Closing and quitting](development.md#closing-and-quitting) for the
 full behavior.
+
+### Layout
+
+Where the server monitor, the session list and the bottom panel are in
+the main window (see [Window layout](#window-layout)). The page is about
+places only; hiding the panel and the sizes are left to the window
+itself.
+
+- A thumbnail of the main window, with the proportions of the window as
+  it was last drawn and its columns at their widths; the blocks are
+  drawn schematically, with a grip and a short name ("Monitor",
+  "Sessions", "Panel"; the full name is the tooltip and what screen
+  readers say), and the terminal dark,
+  with a lock and "Fixed". Drag a block onto another place and the main
+  window follows at once. While a block is dragged, both columns and the
+  place under the terminal show, an empty column included: the places it
+  may take are outlined in blue, the place it left says "Original
+  place", the place under the pointer fills, and a line above the
+  thumbnail says what dropping there does ("Drop: Left column, top ·
+  swaps with the server monitor"). The terminal and the places it may
+  not take are dimmed, and dropping there changes nothing. Escape gives
+  the drag up.
+- A "Position" select per block, listing only the places it may take,
+  for the keyboard and screen readers.
+- Presets: "Default" (FinalShell's), "Sessions on top", "Panel right"
+  and "Monitor right". The one that looks like the window
+  shows as pressed; none does after another arrangement. Presets change
+  places only, not sizes.
+- "Restore defaults" puts the blocks back in FinalShell's places and the
+  column widths and the dividers back at their defaults, as a double click
+  on each divider would.
+
+Moving a block onto a place another block holds swaps them. When the
+block pushed out may not go to the mover's old place, it goes to the
+first free place it may take: the panel goes back under the terminal,
+and the monitor or the session list to the first free place of the left
+column, then the right one. The positions are kept on this computer only,
+like the sizes, and are not synced.
 
 ### Transfers
 
@@ -2512,12 +2663,14 @@ What is synced:
   the General, Mouse, Shortcuts and Terminal pages, the font, the color
   scheme, the background's fit and opacity, and the file icon theme when
   it is one every copy has (Material, Seti or minimal). Pane sizes, the
-  download folder, the background image itself and icon themes installed
+  window's layout, the download folder, the background image itself and icon themes installed
   from a VSIX stay on each computer.
 - With "Include saved passwords" checked, off by default, the passwords and
   key passphrases of the hosts that remember theirs. A computer that has it
   off keeps the passwords already in the file as they are. Private key
-  files are not synced; hosts keep their key's path.
+  files are not synced; hosts keep their key's path. The keys of the
+  [key manager](#key-manager) are not synced either, passwords included
+  or not: hosts keep their key's ID and fingerprint.
 
 Each sync merges three ways: this computer's data, the file's, and the
 data both had after the last sync, kept in `sync-state.json`, still
@@ -2655,19 +2808,38 @@ The bottom panel can also collapse to its row of tabs (see
 [Window layout](#window-layout)); the divider's position is kept for
 when it opens again, and whether it is collapsed is saved with the sizes.
 
-When the bottom panel is on the right, the divider between the terminal
-and the column sets the column's width, from 410 DIPs (what the panes
-inside the panel need, the Processes details' two halves the widest)
-up to what leaves the terminal 320 DIPs; a double click puts it back at
-460. The width is saved with the other sizes, and the terminal's
+The sizes belong to the columns and their dividers, not to the blocks,
+so a block moving leaves every divider where it was: the left column's
+width, the share of its height its top place takes, the right column's
+width, the share its top place takes, and the terminal's share above the
+panel under it. With the session list moved above the monitor, the list
+gets the monitor's old height.
+
+The divider between the terminal and the right column sets the column's
+width, kept from the window's right edge, 460 DIPs by default and after
+a double click. While the bottom panel is in the column it is at least
+410 DIPs (what the panes inside the panel need, the Processes details'
+two halves the widest), and the column widens to that when the panel
+comes in; with only the monitor or the session list there, it is at
+least 180 DIPs, as the left column. The divider leaves the terminal 300
+DIPs, or 420 with the panel under it, which keeps the file table's
+columns. The width is saved with the other sizes, and the terminal's
 divider under it keeps its position for when the panel goes back to the
 bottom.
 
-With the monitor on the right as well as the bottom panel, the divider
-between them sets the monitor's share of the column's height, 45% by
-default, leaving the monitor its IP line and the panel its tabs and a row
-of its table; a double click puts it back at 45%. It is saved with the
-other sizes. The column's width is the same whichever of them is in it.
+With two blocks in a column, the divider between them sets the top one's
+share of the column's height (62% in the left column and 45% in the
+right one by default, and after a double click), leaving the monitor its
+IP line, the session list its header and a row, and the panel its tabs
+and a row of its table.
+
+Every block keeps its least size in every place, and the terminal its
+least width, so no arrangement breaks the window at its least size, 900
+by 560 DIPs: the widest, a column on each side with the panel on the
+right, needs 180 + 410 + 300 DIPs and two dividers. In a window too
+narrow for the widths kept, the columns are drawn narrower, the right one
+first, down to their least widths, and get their widths back as the
+window widens; what is saved does not change.
 
 The Commands tab's command editor has a divider of its own, beside the
 buttons or under them; it is saved with the other sizes (see

@@ -210,7 +210,7 @@ func TestLocalTerminalPanels(t *testing.T) {
 		{"hidden", "", config.PanelRight, true, false},
 	}
 	for _, l := range layouts {
-		a.bottomSide, a.monitorSide, a.bottomHidden = l.panel, l.mon, l.hidden
+		a.layout, a.bottomHidden = arrangementOf(config.Settings{BottomPanelSide: l.panel, MonitorSide: l.mon}), l.hidden
 		for tab := range len(a.bottomTabs()) {
 			a.bottomTab = tab
 			tt.Frame()
@@ -239,7 +239,7 @@ func TestLocalTerminalPanels(t *testing.T) {
 	}
 	// The queue's actions are its transfers' own: Retry asks web-1, which
 	// has no SFTP, not the local terminal shown, so it stays off.
-	a.bottomSide, a.monitorSide, a.bottomHidden = "", "", false
+	a.layout, a.bottomHidden = defaultArrangement, false
 	a.bottomTab = tabTransfers
 	tt.Frame()
 	if b, ok := tt.AccessByRole(ui.RoleButton, locales.Retry()); !ok || !b.Disabled {
@@ -254,7 +254,7 @@ func TestLocalTerminalPanels(t *testing.T) {
 	}
 
 	// Full screen shows the terminal alone.
-	a.bottomSide, a.monitorSide, a.bottomHidden = "", "", false
+	a.layout, a.bottomHidden = defaultArrangement, false
 	a.setFullScreen(true)
 	tt.Frame()
 	a.setFullScreen(false)

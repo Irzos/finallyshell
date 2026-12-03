@@ -31,9 +31,10 @@ type Settings struct {
 	Appearance Appearance `json:"appearance,omitempty"`
 
 	// The sizes of the window's panes, as the user last dragged their
-	// dividers: the sidebar's and the folder tree's widths in DIPs, the
-	// server monitor's share of the sidebar and the terminal's of the main
-	// area in percent. Zero is the app's default.
+	// dividers: the left column's and the folder tree's widths in DIPs,
+	// the left column's top block's share of its height (the server
+	// monitor's, by default) and the terminal's of the main area in
+	// percent. Zero is the app's default.
 	SidebarWidth    float32 `json:"sidebarWidth,omitempty"`
 	MonitorPercent  float32 `json:"monitorPercent,omitempty"`
 	TerminalPercent float32 `json:"terminalPercent,omitempty"`
@@ -57,19 +58,32 @@ type Settings struct {
 	// its row of tabs, as the user left it.
 	BottomPanelHidden bool `json:"bottomPanelHidden,omitempty"`
 	// BottomPanelSide is where the bottom panel is: "" under the
-	// terminal, PanelRight in a column on the terminal's right.
+	// terminal, PanelRight in a column on the terminal's right. Read only
+	// from a file without the slots below (BottomPanelSlot).
 	BottomPanelSide string `json:"bottomPanelSide,omitempty"`
 	// RightPanelWidth is the width of the column on the terminal's right,
 	// in DIPs, as last dragged. Zero is the app's default.
 	RightPanelWidth float32 `json:"rightPanelWidth,omitempty"`
 	// MonitorSide is where the server monitor is: "" at the top left,
 	// over the session list, PanelRight in the column on the terminal's
-	// right.
+	// right. Read only from a file without the slots below (MonitorSlot).
 	MonitorSide string `json:"monitorSide,omitempty"`
-	// RightMonitorPercent is the monitor's share of the right column's
-	// height above the bottom panel, when both are there. Zero is the
-	// app's default.
+	// RightMonitorPercent is the share of the right column's height
+	// that its top block takes, when both its places are taken. Zero is
+	// the app's default. (The name is from when only the monitor could be
+	// on top; MonitorPercent is the same for the left column.)
 	RightMonitorPercent float32 `json:"rightMonitorPercent,omitempty"`
+
+	// The places of the window's movable blocks, as the Layout page of
+	// the options sets them (a Slot each): the server monitor, the
+	// session list and the bottom panel. All three empty, as in a file
+	// written before them, read BottomPanelSide and MonitorSide instead;
+	// a combination that is not possible reads as the default layout.
+	// BottomPanelSide and MonitorSide are still written beside them, as
+	// near as they can say it, for older versions of the app.
+	MonitorSlot     Slot `json:"monitorSlot,omitempty"`
+	SessionListSlot Slot `json:"sessionListSlot,omitempty"`
+	BottomPanelSlot Slot `json:"bottomPanelSlot,omitempty"`
 
 	// The command editor of the Commands tab, this device's own as the
 	// pane sizes; its text is in CommandEditorFile.
@@ -288,6 +302,19 @@ const LeftPanelConnections = "connections"
 // Settings.MonitorSide with the monitor, in the column on the terminal's
 // right.
 const PanelRight = "right"
+
+// Slot is a place of the main window that a movable block takes
+// (Settings.MonitorSlot and the others): the top or bottom of the column
+// on the terminal's left or right, or under the terminal.
+type Slot string
+
+const (
+	SlotLeftTop       Slot = "leftTop"
+	SlotLeftBottom    Slot = "leftBottom"
+	SlotRightTop      Slot = "rightTop"
+	SlotRightBottom   Slot = "rightBottom"
+	SlotUnderTerminal Slot = "underTerminal"
+)
 
 // The keepalive of Settings.KeepAliveSeconds.
 const (

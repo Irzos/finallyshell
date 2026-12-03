@@ -65,7 +65,7 @@ func (a *App) filePathBar(c *ui.Context, s *Session) {
 
 // resetFilePathEdits keeps a draft from one style from appearing in the other.
 func (a *App) resetFilePathEdits() {
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		s.files.pathEditing, s.files.pathEdit = false, s.files.cwd
 	}
 }

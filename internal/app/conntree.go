@@ -330,7 +330,7 @@ func hostTooltip(h *config.Host) string {
 // sessions' dots in the session list, of one connected, else of one
 // connecting. ok is false when none is.
 func (a *App) sessionDot(h *config.Host) (color ui.Color, ok bool) {
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		if s.Host == nil || s.Host.ID != h.ID { // a new tab, a local terminal
 			continue
 		}

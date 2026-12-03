@@ -72,13 +72,16 @@ func (a *App) confirmClose(q Confirmation, do func()) {
 		return
 	}
 	a.askingCloseSession = true
+	w := a.mainWin // the window that asks
 	go func() {
 		yes := a.plat.Confirm(q)
 		a.post(func() {
-			a.askingCloseSession = false
-			if yes {
-				do()
-			}
+			a.in(w, func() {
+				a.askingCloseSession = false
+				if yes {
+					do()
+				}
+			})
 		})
 	}()
 }
@@ -164,7 +167,7 @@ func (a *App) QuitRequested() bool {
 // which quitting ends: local terminals whose program runs too.
 func (a *App) liveSessions() int {
 	n := 0
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		if s.status == statusConnected || s.status == statusConnecting {
 			n++
 		}

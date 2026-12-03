@@ -226,8 +226,8 @@ func (a *App) sessionPanel(c *ui.Context) {
 		// built: closing it in the row would leave the rows after it to
 		// build with fewer sessions than the list was given.
 		// The same goes for "Close all", in the menu of the list's blank
-		// area: a row has its own menu, so a right click on one never
-		// shows this one.
+		// area, with the Layout page of the options below it: a row has
+		// its own menu, so a right click on one never shows this one.
 		var closing *Session
 		closeAll := false
 		from := a.active
@@ -239,6 +239,8 @@ func (a *App) sessionPanel(c *ui.Context) {
 			if m.Item(locales.CloseAllSessions()).Danger().Disabled(len(a.sessions) == 0).Chosen() {
 				closeAll = true
 			}
+			m.Separator()
+			a.layoutMenuItem(m)
 		}).Children(func() {
 			if len(a.sessions) == 0 {
 				widgets.Muted(c, locales.NoSessions()).Padding(8, 10)
@@ -259,7 +261,7 @@ func (a *App) sessionPanel(c *ui.Context) {
 // tabs and panel rows left out.
 func (a *App) sessionCount() int {
 	n := 0
-	for _, s := range a.sessions {
+	for _, s := range a.everySession() {
 		if !s.isNewTab() {
 			n++
 		}
