@@ -89,6 +89,28 @@ func (a *App) applyMouse(t *terminal.Terminal) {
 	t.SetScrollMultiplier(scrollMultiplier(a.settings))
 }
 
+// middleClickPaste uses the default press target inside the terminal. MyGo
+// gives its terminal handler first refusal, so a program that enabled
+// mouse reporting receives its middle-button events instead.
+func middleClickPaste(c *ui.Context, view ui.Element, t *terminal.Terminal) {
+	middleDown := false
+	view.ObserveInput(func(ev ui.InputEvent) {
+		middleDown = ev.Kind == ui.InputPointerDown && ev.Button == 2
+	})
+	view.Children(func() {
+		// Participate in hit testing only for a middle press, leaving the
+		// terminal itself as the target for other buttons.
+		target := ui.Box(c).Fill().HitTest(func(_, _ float32, _ ui.Rect) bool { return middleDown })
+		button, held := target.PressedButton()
+		pressed := held && button == 2
+		wasPressed := ui.Local(target, "middle-click", func() bool { return false })
+		if pressed && !*wasPressed {
+			t.Paste(c.Services().ReadClipboard())
+		}
+		*wasPressed = pressed
+	})
+}
+
 // changeTerminalSettings changes the settings with fn, as changeSettings
 // does, and gives the open terminals the change.
 func (a *App) changeTerminalSettings(fn func()) {

@@ -27,7 +27,7 @@ func mouseTerm(t *testing.T, a *App, conn *keyConn) (*Session, *terminal.Termina
 	}
 	t.Cleanup(func() { term.Close() })
 	s.setTerm(term)
-	tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill().AutoFocus() }, 400, 200)
+	tt := ui.NewTester(func(c *ui.Context) { a.paneTerminal(c, s, s.pane()) }, 400, 200)
 	tt.Frame()
 	return s, term, tt
 }
@@ -245,6 +245,54 @@ func TestRightClickPaste(t *testing.T) {
 	tt4.RightClickAt(200, 100)
 	if got := conn4.sent(t, term4); got != "" || len(tt4.Menu()) != 0 {
 		t.Errorf("ignored: sent %q, menu %q", got, tt4.Menu())
+	}
+}
+
+func TestMiddleClickPaste(t *testing.T) {
+	a, _ := testApp(t)
+	conn := &keyConn{done: make(chan struct{})}
+	defer close(conn.done)
+	_, term, tt := mouseTerm(t, a, conn)
+	const x, y = 200, 100
+	middleClick := func() {
+		tt.PressButton(2, x, y)
+		tt.Frame()
+		tt.ReleaseButton(2, x, y)
+		tt.Frame()
+	}
+
+	tt.SetClipboard("echo 粘贴")
+	tt.PressButton(2, x, y)
+	tt.Frame()
+	tt.Move(x+5, y)
+	tt.Frame()
+	tt.ReleaseButton(2, x+5, y)
+	tt.Frame()
+	if got := conn.sent(t, term); got != "echo 粘贴" {
+		t.Errorf("middle click sent %q", got)
+	}
+	if menu := tt.Menu(); len(menu) != 0 {
+		t.Errorf("middle click opened a menu: %q", menu)
+	}
+
+	term.Feed([]byte("\x1b[?2004h"))
+	middleClick()
+	if got := conn.sent(t, term); got != "\x1b[200~echo 粘贴\x1b[201~" {
+		t.Errorf("bracketed middle click sent %q", got)
+	}
+	tt.SetClipboard("")
+	middleClick()
+	if got := conn.sent(t, term); got != "" {
+		t.Errorf("empty clipboard sent %q", got)
+	}
+
+	tt.SetClipboard("not a mouse report")
+	term.Feed([]byte("\x1b[?1000h\x1b[?1006h"))
+	middleClick()
+	got := conn.sent(t, term)
+	if !strings.HasPrefix(got, "\x1b[<1;") || !strings.Contains(got, "M\x1b[<1;") ||
+		!strings.HasSuffix(got, "m") || strings.Contains(got, "not a mouse report") {
+		t.Errorf("middle click with mouse reporting sent %q", got)
 	}
 }
 

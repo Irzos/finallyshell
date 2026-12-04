@@ -2571,7 +2571,7 @@ synced, as programs and their paths differ between computers.
 
 ### Terminal › Mouse
 
-All of these use features of the terminal plugin itself.
+The following options use features of the terminal plugin.
 
 - Copy on select (off by default): text selected with the mouse (and with
   Select All) is copied to the clipboard.
@@ -2601,13 +2601,9 @@ In `settings.json` these are `copyOnSelect`, `rightClick` (`paste`,
 context menu), `noLinkClick` and `wheelLines` (missing means 3, more than 20
 means 20).
 
-There is no middle-click paste. The plugin passes the middle button only
-to programs that take over the mouse, does not handle it itself, and does
-not expose whether a program has taken over the mouse; if the app handled
-the middle button on its own, such a program would receive both the
-middle click and the pasted text. The plugin also has no Linux PRIMARY
-selection. Supporting it would need the plugin to add a middle-click
-option like `RightClick`.
+Middle-click a local or SSH terminal pane to paste text from the system
+clipboard. A program that takes over the mouse receives the middle click.
+Hold Shift while middle-clicking to paste in that case.
 
 ### Terminal › Shortcuts
 
