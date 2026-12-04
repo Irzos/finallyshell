@@ -252,7 +252,16 @@ func TestMiddleClickPaste(t *testing.T) {
 	a, _ := testApp(t)
 	conn := &keyConn{done: make(chan struct{})}
 	defer close(conn.done)
-	_, term, tt := mouseTerm(t, a, conn)
+	s, term, _ := mouseTerm(t, a, conn)
+	var tt *ui.Tester
+	var afterPress func()
+	tt = ui.NewTester(func(c *ui.Context) {
+		if afterPress != nil {
+			afterPress()
+			afterPress = nil
+		}
+		a.paneTerminal(c, s, s.pane())
+	}, 400, 200)
 	const x, y = 200, 100
 	middleClick := func() {
 		tt.PressButton(2, x, y)
@@ -262,6 +271,8 @@ func TestMiddleClickPaste(t *testing.T) {
 	}
 
 	tt.SetClipboard("echo 粘贴")
+	// The paste must read the clipboard before the first frame after the press.
+	afterPress = func() { tt.SetClipboard("clipboard changed during the frame") }
 	tt.PressButton(2, x, y)
 	tt.Frame()
 	tt.Move(x+5, y)
@@ -275,6 +286,7 @@ func TestMiddleClickPaste(t *testing.T) {
 		t.Errorf("middle click opened a menu: %q", menu)
 	}
 
+	tt.SetClipboard("echo 粘贴")
 	term.Feed([]byte("\x1b[?2004h"))
 	middleClick()
 	if got := conn.sent(t, term); got != "\x1b[200~echo 粘贴\x1b[201~" {
@@ -293,6 +305,13 @@ func TestMiddleClickPaste(t *testing.T) {
 	if !strings.HasPrefix(got, "\x1b[<1;") || !strings.Contains(got, "M\x1b[<1;") ||
 		!strings.HasSuffix(got, "m") || strings.Contains(got, "not a mouse report") {
 		t.Errorf("middle click with mouse reporting sent %q", got)
+	}
+
+	term.Feed([]byte("\x1b[?1000l\x1b[?2004l"))
+	tt.SetClipboard("mouse reporting disabled")
+	middleClick()
+	if got := conn.sent(t, term); got != "mouse reporting disabled" {
+		t.Errorf("middle click after disabling mouse reporting sent %q", got)
 	}
 }
 

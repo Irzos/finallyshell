@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"runtime"
 
 	"finallyshell/internal/config"
@@ -89,26 +90,38 @@ func (a *App) applyMouse(t *terminal.Terminal) {
 	t.SetScrollMultiplier(scrollMultiplier(a.settings))
 }
 
-// middleClickPaste uses the default press target inside the terminal. MyGo
-// gives its terminal handler first refusal, so a program that enabled
-// mouse reporting receives its middle-button events instead.
+// middleClickPaste routes eligible middle presses to a handler inside the
+// terminal. ObserveInput runs before MyGo picks the handler for the press.
 func middleClickPaste(c *ui.Context, view ui.Element, t *terminal.Terminal) {
-	middleDown := false
+	services := c.Services()
+	paste := false
 	view.ObserveInput(func(ev ui.InputEvent) {
-		middleDown = ev.Kind == ui.InputPointerDown && ev.Button == 2
+		paste = ev.Kind == ui.InputPointerDown && ev.Button == 2 &&
+			(ev.Mods&ui.Shift != 0 || middleClickPastes(t.Snapshot()))
 	})
 	view.Children(func() {
-		// Participate in hit testing only for a middle press, leaving the
-		// terminal itself as the target for other buttons.
-		target := ui.Box(c).Fill().HitTest(func(_, _ float32, _ ui.Rect) bool { return middleDown })
-		button, held := target.PressedButton()
-		pressed := held && button == 2
-		wasPressed := ui.Local(target, "middle-click", func() bool { return false })
-		if pressed && !*wasPressed {
-			t.Paste(c.Services().ReadClipboard())
-		}
-		*wasPressed = pressed
+		ui.Box(c).Fill().HitTest(func(_, _ float32, _ ui.Rect) bool { return paste }).
+			HandleInput(func(ev ui.InputEvent) bool {
+				if !paste || ev.Kind != ui.InputPointerDown || ev.Button != 2 {
+					return false
+				}
+				paste = false
+				t.Paste(services.ReadClipboard())
+				return true
+			})
 	})
+}
+
+// middleClickPastes reports whether the terminal's snapshot leaves the
+// mouse to the client. Ghostty emits the DEC modes before the tab stop reset
+// (CSI 3 g) and screen contents. MyGo's mouse tracking checks these four modes.
+func middleClickPastes(snapshot []byte) bool {
+	modes, _, ok := bytes.Cut(snapshot, []byte("\x1b[3g"))
+	return ok &&
+		!bytes.Contains(modes, []byte("\x1b[?9h")) &&
+		!bytes.Contains(modes, []byte("\x1b[?1000h")) &&
+		!bytes.Contains(modes, []byte("\x1b[?1002h")) &&
+		!bytes.Contains(modes, []byte("\x1b[?1003h"))
 }
 
 // changeTerminalSettings changes the settings with fn, as changeSettings
