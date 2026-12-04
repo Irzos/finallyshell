@@ -611,7 +611,6 @@ func (a *App) paneTerminal(c *ui.Context, s *Session, p *pane) {
 		return
 	}
 	view := terminal.View(c, p.term).Fill()
-	middleClickPaste(c, view, p.term)
 	focused := p == s.panes.focus
 	if focused {
 		view.AutoFocus()

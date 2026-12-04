@@ -425,7 +425,8 @@ func TestThirdPartyLicenses(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"Go (https://go.dev)",
-		"github.com/egoist/mygo ",
+		"github.com/Irzos/mygo ",
+		"Copyright (c) 2026 MyGo contributors",
 		"github.com/pkg/sftp ",
 		"golang.org/x/crypto ",
 		"libghostty-vt",

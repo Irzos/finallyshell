@@ -30,3 +30,6 @@ require (
 )
 
 tool github.com/egoist/mygo/cmd/mygo
+
+// Use the fork's terminal MiddleClickPaste option until it is available upstream.
+replace github.com/egoist/mygo => github.com/Irzos/mygo v0.0.0-20261204143234-c9a2382237f1

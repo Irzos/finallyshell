@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"runtime"
 
 	"finallyshell/internal/config"
@@ -74,6 +73,7 @@ func (a *App) mouseOptions(o *terminal.Options) {
 	o.CopyOnSelect = copyOnSelect(s)
 	o.ScrollMultiplier = scrollMultiplier(s)
 	o.RightClick = rightClickAction(s.RightClick)
+	o.MiddleClickPaste = true
 	if s.NoLinkClick {
 		// Every link taken, and none opened: the terminal has no option
 		// that turns Ctrl+click off, and opens what OpenLink leaves.
@@ -88,40 +88,6 @@ func (a *App) mouseOptions(o *terminal.Options) {
 func (a *App) applyMouse(t *terminal.Terminal) {
 	t.SetCopyOnSelect(copyOnSelect(a.settings))
 	t.SetScrollMultiplier(scrollMultiplier(a.settings))
-}
-
-// middleClickPaste routes eligible middle presses to a handler inside the
-// terminal. ObserveInput runs before MyGo picks the handler for the press.
-func middleClickPaste(c *ui.Context, view ui.Element, t *terminal.Terminal) {
-	services := c.Services()
-	paste := false
-	view.ObserveInput(func(ev ui.InputEvent) {
-		paste = ev.Kind == ui.InputPointerDown && ev.Button == 2 &&
-			(ev.Mods&ui.Shift != 0 || middleClickPastes(t.Snapshot()))
-	})
-	view.Children(func() {
-		ui.Box(c).Fill().HitTest(func(_, _ float32, _ ui.Rect) bool { return paste }).
-			HandleInput(func(ev ui.InputEvent) bool {
-				if !paste || ev.Kind != ui.InputPointerDown || ev.Button != 2 {
-					return false
-				}
-				paste = false
-				t.Paste(services.ReadClipboard())
-				return true
-			})
-	})
-}
-
-// middleClickPastes reports whether the terminal's snapshot leaves the
-// mouse to the client. Ghostty emits the DEC modes before the tab stop reset
-// (CSI 3 g) and screen contents. MyGo's mouse tracking checks these four modes.
-func middleClickPastes(snapshot []byte) bool {
-	modes, _, ok := bytes.Cut(snapshot, []byte("\x1b[3g"))
-	return ok &&
-		!bytes.Contains(modes, []byte("\x1b[?9h")) &&
-		!bytes.Contains(modes, []byte("\x1b[?1000h")) &&
-		!bytes.Contains(modes, []byte("\x1b[?1002h")) &&
-		!bytes.Contains(modes, []byte("\x1b[?1003h"))
 }
 
 // changeTerminalSettings changes the settings with fn, as changeSettings
