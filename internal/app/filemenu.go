@@ -2,7 +2,9 @@ package app
 
 import (
 	"path"
+	"slices"
 
+	"finallyshell/internal/config"
 	"finallyshell/internal/remotefs"
 	"finallyshell/locales"
 
@@ -195,22 +197,53 @@ func fileMenuEntryOrTable(t fileTarget) bool {
 	return t.place == fileMenuTable || hasFileMenuNames(t)
 }
 
-var tableFileMenuOrder = []string{
-	"edit", fileMenuSeparator, "download", "downloadTo", "downloadArchive",
+var defaultFileMenuOrder = []string{
+	"openFolder", "edit", fileMenuSeparator, "download", "downloadTo", "downloadArchive",
 	fileMenuSeparator, "copy", "paste", "uploadFiles", "uploadFolder", "uploadArchive",
 	fileMenuSeparator, "newFolder", "newFile",
 	fileMenuSeparator, "rename", "chmod", "delete",
 	fileMenuSeparator, "refresh", "copyPath",
 }
 
-var treeFileMenuOrder = []string{
-	"openFolder", fileMenuSeparator, "uploadFiles", "uploadFolder", "uploadArchive", "downloadArchive",
-	fileMenuSeparator, "newFolder", "newFile",
-	fileMenuSeparator, "rename", "chmod", "delete",
-	fileMenuSeparator, "refresh", "copyPath",
+// resolveFileMenuOrder keeps saved separators and unknown keys, and inserts
+// new actions after their nearest predecessor in the default action order.
+func resolveFileMenuOrder(saved config.Names) []string {
+	if saved == "" {
+		return slices.Clone(defaultFileMenuOrder)
+	}
+	order := saved.List()
+	seen := make(map[string]bool, len(order))
+	order = slices.DeleteFunc(order, func(id string) bool {
+		if id == fileMenuSeparator {
+			return false
+		}
+		duplicate := seen[id]
+		seen[id] = true
+		return duplicate
+	})
+
+	previous := -1
+	for _, id := range defaultFileMenuOrder {
+		if id == fileMenuSeparator {
+			continue
+		}
+		index := slices.Index(order, id)
+		if index < 0 {
+			index = previous + 1
+			order = slices.Insert(order, index, id)
+		}
+		previous = index
+	}
+	return order
 }
 
-func (a *App) fileMenu(m *ui.Menu, c *ui.Context, t fileTarget, order []string) {
+func (a *App) fileContextMenu(m *ui.Menu, c *ui.Context, t fileTarget) {
+	order := resolveFileMenuOrder(a.settings.SFTPMenuOrder)
+	a.fileMenu(m, c, t, order, a.settings.SFTPMenuHidden)
+}
+
+func (a *App) fileMenu(m *ui.Menu, c *ui.Context, t fileTarget, order []string, hidden config.Names) {
+	hiddenIDs := hidden.List()
 	any, separator := false, false
 	for _, id := range order {
 		if id == fileMenuSeparator {
@@ -218,7 +251,7 @@ func (a *App) fileMenu(m *ui.Menu, c *ui.Context, t fileTarget, order []string) 
 			continue
 		}
 		action, ok := fileActions[id]
-		if !ok || action.places&t.place == 0 || action.when != nil && !action.when(t) {
+		if !ok || action.places&t.place == 0 || slices.Contains(hiddenIDs, id) || action.when != nil && !action.when(t) {
 			continue
 		}
 		if separator {

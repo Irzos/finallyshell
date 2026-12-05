@@ -286,7 +286,7 @@ func (a *App) filePanel(c *ui.Context) {
 			// Their context menus also have the archive transfers.
 			uploadMenu := func(m *ui.Menu) {
 				t := fileTarget{place: fileMenuTable, s: s, in: f.cwd}
-				a.fileMenu(m, c, t, []string{"uploadFiles", "uploadFolder", "uploadArchive"})
+				a.fileMenu(m, c, t, []string{"uploadFiles", "uploadFolder", "uploadArchive"}, "")
 			}
 			if widgets.IconButton(c, "upload", locales.UploadFiles()).ContextMenu(uploadMenu).Clicked() {
 				a.pickAndUpload(s, f.cwd, false)
@@ -297,7 +297,7 @@ func (a *App) filePanel(c *ui.Context) {
 			names := f.chosenNames()
 			dl := widgets.IconButton(c, "download", locales.Download())
 			dl.ContextMenu(func(m *ui.Menu) {
-				a.fileMenu(m, c, tableFileTarget(s), []string{"download", "downloadTo", "downloadArchive"})
+				a.fileMenu(m, c, tableFileTarget(s), []string{"download", "downloadTo", "downloadArchive"}, "")
 			})
 			if len(names) == 0 {
 				dl.Opacity(0.4)
@@ -352,7 +352,7 @@ func (a *App) dirTree(c *ui.Context, s *Session) {
 			moveHighlight(row)
 		}
 		a.fileMenuOn(row, func(m *ui.Menu) {
-			a.fileMenu(m, c, treeFileTarget(s, dir), treeFileMenuOrder)
+			a.fileContextMenu(m, c, treeFileTarget(s, dir))
 		})
 		row.Children(func() {
 			name := path.Base(dir)
@@ -431,7 +431,7 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 			a.copyRemoteFiles(s, f.chosenNames())
 		}
 		a.fileMenuOn(t, func(m *ui.Menu) {
-			a.fileMenu(m, c, tableFileTarget(s), tableFileMenuOrder)
+			a.fileContextMenu(m, c, tableFileTarget(s))
 		})
 		if hint := f.moveHint; hint != "" {
 			ui.Text(c, locales.DropToMove(hint)).Padding(6, 12).Radius(6).
