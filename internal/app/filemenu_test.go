@@ -32,7 +32,7 @@ func TestSharedSFTPMenuDefaults(t *testing.T) {
 	f.showInTree(t, dir)
 	tt.RightClickAt(treeRowCenter(t, tt, dir))
 	wantTree := []string{
-		locales.OpenFolder(), "-", locales.UploadFiles(), locales.UploadFolder(), locales.UploadAsArchive(), locales.DownloadAsArchive(), "-",
+		locales.OpenFolder(), "-", locales.DownloadAsArchive(), "-", locales.UploadFiles(), locales.UploadFolder(), locales.UploadAsArchive(), "-",
 		locales.NewFolder(), locales.NewFile(), "-", locales.Rename(), locales.ChangePermissions(), locales.Delete(), "-",
 		locales.Refresh(), locales.CopyPath(),
 	}
