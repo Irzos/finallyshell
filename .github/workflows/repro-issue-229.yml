@@ -1,5 +1,5 @@
 name: Reproduce issue 229
-run-name: Compare GPU and CPU rendering for issue 229 on Windows 11
+run-name: Compare GPU and CPU rendering for issue 229 on Windows
 on:
   push:
     branches: [repro/issue-229-windows-gpu]
@@ -44,7 +44,11 @@ jobs:
 
   compare:
     needs: build
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
@@ -63,5 +67,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: issue-229-windows-evidence
+          name: issue-229-${{ matrix.runner }}-evidence
           path: issue-229-evidence/

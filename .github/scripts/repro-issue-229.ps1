@@ -27,6 +27,14 @@ public static class Repro229 {
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")]
+    public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [DllImport("kernel32.dll")]
+    public static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("user32.dll")]
     public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect rect, int size);
@@ -41,34 +49,61 @@ function Get-WindowBounds([IntPtr] $Window) {
 }
 
 function Save-WindowCapture([IntPtr] $Window, [string] $Path) {
-    if ([Repro229]::GetForegroundWindow() -ne $Window) {
-        Write-Warning "Skipped $Path because Finallyshell was not in the foreground."
-        return $false
+    if ($env:GITHUB_ACTIONS -eq 'true' -and [Repro229]::GetForegroundWindow() -ne $Window) {
+        $null = [Repro229]::SetForegroundWindow($Window)
+        Start-Sleep -Milliseconds 200
     }
-    $bounds = Get-WindowBounds $Window
-    $windowRect = [Drawing.Rectangle]::FromLTRB($bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)
-    $rect = [Drawing.Rectangle]::Intersect($windowRect, [Windows.Forms.SystemInformation]::VirtualScreen)
-    if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'The window is outside the visible desktop.' }
+    if ([Repro229]::GetForegroundWindow() -eq $Window) {
+        $bounds = Get-WindowBounds $Window
+        $windowRect = [Drawing.Rectangle]::FromLTRB($bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)
+        $rect = [Drawing.Rectangle]::Intersect($windowRect, [Windows.Forms.SystemInformation]::VirtualScreen)
+        try {
+            $bitmap = [Drawing.Bitmap]::new($rect.Width, $rect.Height)
+            try {
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try { $graphics.CopyFromScreen($rect.Location, [Drawing.Point]::Empty, $rect.Size) }
+                finally { $graphics.Dispose() }
+                $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
+                return 'desktop'
+            } finally { $bitmap.Dispose() }
+        } catch {
+            Write-Warning "Desktop capture failed for $Path. $($_.Exception.Message)"
+        }
+    }
+
+    # Capture the window itself on a runner where the desktop cannot give it focus.
+    $bounds = [Repro229+Rect]::new()
+    if (![Repro229]::GetWindowRect($Window, [ref] $bounds)) { throw 'Cannot read the window rectangle.' }
+    $rect = [Drawing.Rectangle]::FromLTRB($bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)
     $bitmap = [Drawing.Bitmap]::new($rect.Width, $rect.Height)
     try {
         $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        try { $graphics.CopyFromScreen($rect.Location, [Drawing.Point]::Empty, $rect.Size) }
-        finally { $graphics.Dispose() }
+        try {
+            $dc = $graphics.GetHdc()
+            try { $captured = [Repro229]::PrintWindow($Window, $dc, 2) } # PW_RENDERFULLCONTENT
+            finally { $graphics.ReleaseHdc($dc) }
+        } finally { $graphics.Dispose() }
+        if (!$captured) {
+            Write-Warning "PrintWindow could not capture $Path."
+            return
+        }
         $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
     } finally { $bitmap.Dispose() }
-    return $true
+    return 'PrintWindow'
 }
 
 $metadata = [ordered]@{
     os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture)
     displayAdapters = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, PNPDeviceID, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentBitsPerPixel)
     session = $env:SESSIONNAME
+    processSessionId = (Get-Process -Id $PID).SessionId
+    consoleSessionId = [Repro229]::WTSGetActiveConsoleSessionId()
     executableBytes = $exe.Length
     executableSha256 = (Get-FileHash -LiteralPath $exe.FullName).Hash
     ghosttySha256 = (Get-FileHash -LiteralPath (Join-Path $exe.DirectoryName 'ghostty-vt.dll')).Hash
     samples = [ordered]@{}
 }
-$modules = 'd3d11.dll', 'dxgi.dll', 'dcomp.dll'
+$modules = 'd3d11.dll', 'dxgi.dll', 'dcomp.dll', 'd3d10warp.dll'
 $oldDpiContext = [Repro229]::SetThreadDpiAwarenessContext([IntPtr] (-4))
 if ($oldDpiContext -eq [IntPtr]::Zero) { throw 'Cannot switch to per-monitor DPI awareness for window capture.' }
 $previousGpu = $env:MYGO_GPU
@@ -107,14 +142,15 @@ try {
                     Start-Sleep -Seconds 1
                 }
                 $path = Join-Path $out.FullName "$mode-$frame.png"
-                $captured = Save-WindowCapture $handle $path
+                $captureMethod = Save-WindowCapture $handle $path
                 $app.Refresh()
                 $loaded = $app.Modules.ModuleName
                 if (!$loaded) { throw "Could not enumerate the modules loaded by the $mode process." }
                 $sample.frames[$frame] = [ordered]@{
                     elapsedSeconds = [Math]::Round($launch.Elapsed.TotalSeconds, 2)
                     loadedGpuDlls = @($modules | Where-Object { $_ -in $loaded })
-                    screenshot = if ($captured) { Split-Path -Leaf $path }
+                    screenshot = if ($captureMethod) { Split-Path -Leaf $path }
+                    captureMethod = $captureMethod
                 }
             }
         } finally {
