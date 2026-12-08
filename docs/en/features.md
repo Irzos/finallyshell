@@ -1761,6 +1761,8 @@ as soon as you choose the menu item. The dialog shows any command error.
 On older SSH servers, such as OpenSSH before 7.9, deletion may continue
 after you select Cancel.
 
+![Regular Delete with the Delete shortcut in the macOS file table](../screenshots/sftp-delete-menu-en.png)
+
 After a change the folder is listed again and a renamed or new item is
 chosen in the table. When the current folder, or one it is in, is
 renamed, the panel follows it to its new path; when it is deleted, the
