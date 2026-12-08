@@ -1,0 +1,67 @@
+name: Reproduce issue 229
+run-name: Compare GPU and CPU rendering for issue 229 on Windows 11
+on:
+  push:
+    branches: [repro/issue-229-windows-gpu]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The source used by the upstream 0.4.1-preview.8 Windows build.
+          ref: f908ad851a3fc60d70ef027ebdeb9891f4f9418e
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the portable Windows AMD64 preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          jq '.version = "0.4.1-preview.8"' mygo.json > mygo.json.tmp
+          mv mygo.json.tmp mygo.json
+          cp LICENSE resources/LICENSE.txt
+          go run ./tools/release licenses > resources/THIRD_PARTY_LICENSES.txt
+          .github/scripts/build-with-retries.sh go tool mygo build -platform windows/amd64 -o dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finallyshell-0.4.1-preview.8-rebuilt-windows-amd64
+          path: |
+            dist/windows-amd64/Finallyshell.exe
+            dist/windows-amd64/ghostty-vt.dll
+            dist/windows-amd64/LICENSE.txt
+            dist/windows-amd64/THIRD_PARTY_LICENSES.txt
+          if-no-files-found: error
+
+  compare:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: finallyshell-0.4.1-preview.8-rebuilt-windows-amd64
+          path: app
+      - name: Capture and compare Windows rendering paths
+        shell: pwsh
+        run: >-
+          ./.github/scripts/repro-issue-229.ps1
+          -Executable ./app/Finallyshell.exe
+          -Evidence ./issue-229-evidence
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: issue-229-windows-evidence
+          path: issue-229-evidence/
