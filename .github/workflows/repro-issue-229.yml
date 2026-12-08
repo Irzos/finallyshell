@@ -64,6 +64,7 @@ jobs:
           ./.github/scripts/repro-issue-229.ps1
           -Executable ./app/Finallyshell.exe
           -Evidence ./issue-229-evidence
+          -MatchReportedDisplay -OpenLocalTerminal
       - uses: actions/upload-artifact@v7
         if: always()
         with:

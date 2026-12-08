@@ -1,7 +1,9 @@
 # Compare GPU selection and window colors using the same portable Windows build.
 param(
     [Parameter(Mandatory)] [string] $Executable,
-    [string] $Evidence = 'issue-229-evidence'
+    [string] $Evidence = 'issue-229-evidence',
+    [switch] $MatchReportedDisplay,
+    [switch] $OpenLocalTerminal
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +14,7 @@ if (Get-Process -Name $exe.BaseName -ErrorAction SilentlyContinue) {
 $out = New-Item -ItemType Directory -Path $Evidence -Force
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+if ($OpenLocalTerminal) { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes }
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -38,8 +41,82 @@ public static class Repro229 {
     public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect rect, int size);
+    [DllImport("user32.dll")]
+    static extern bool EnumDisplaySettingsW(IntPtr device, int mode, IntPtr settings);
+    [DllImport("user32.dll")]
+    static extern int ChangeDisplaySettingsW(IntPtr settings, int flags);
+    [DllImport("user32.dll")]
+    static extern int GetDisplayConfigBufferSizes(int flags, out int paths, out int modes);
+    [DllImport("user32.dll")]
+    static extern int QueryDisplayConfig(int flags, ref int paths, IntPtr pathInfo, ref int modes, IntPtr modeInfo, IntPtr topology);
+    [DllImport("user32.dll")]
+    static extern int DisplayConfigGetDeviceInfo(IntPtr data);
+    [DllImport("user32.dll")]
+    static extern int DisplayConfigSetDeviceInfo(IntPtr data);
+
+    public static void SetResolution() {
+        var mode = Marshal.AllocHGlobal(220); // DEVMODEW without extra driver bytes
+        try {
+            Marshal.Copy(new byte[220], 0, mode, 220);
+            Marshal.WriteInt16(mode, 68, 220); // dmSize
+            if (!EnumDisplaySettingsW(IntPtr.Zero, -1, mode)) throw new Exception("Cannot read current display mode.");
+            Marshal.WriteInt32(mode, 72, 0x180000); // DM_PELSWIDTH | DM_PELSHEIGHT
+            Marshal.WriteInt32(mode, 172, 2560);
+            Marshal.WriteInt32(mode, 176, 1440);
+            int status = ChangeDisplaySettingsW(mode, 0);
+            if (status != 0) throw new Exception($"ChangeDisplaySettingsW returned {status}.");
+        } finally { Marshal.FreeHGlobal(mode); }
+    }
+
+    public static void SetScale125() {
+        const int activePaths = 2; // QDC_ONLY_ACTIVE_PATHS
+        int paths, modes;
+        int status = GetDisplayConfigBufferSizes(activePaths, out paths, out modes);
+        if (status != 0 || paths != 1) throw new Exception($"Expected one active display, got {paths} (status {status}).");
+        var path = Marshal.AllocHGlobal(72);
+        var mode = Marshal.AllocHGlobal(Math.Max(modes, 1) * 64);
+        var data = Marshal.AllocHGlobal(32);
+        try {
+            status = QueryDisplayConfig(activePaths, ref paths, path, ref modes, mode, IntPtr.Zero);
+            if (status != 0 || paths != 1) throw new Exception($"QueryDisplayConfig returned {status} for {paths} displays.");
+            Marshal.WriteInt32(data, 0, -3); // GET_DPI_SCALE
+            Marshal.WriteInt32(data, 4, 32);
+            Marshal.WriteInt64(data, 8, Marshal.ReadInt64(path)); // Source adapter LUID
+            Marshal.WriteInt32(data, 16, Marshal.ReadInt32(path, 8)); // Source ID
+            status = DisplayConfigGetDeviceInfo(data);
+            if (status != 0) throw new Exception($"GET_DPI_SCALE returned {status}.");
+            int relative = Marshal.ReadInt32(data, 20) + 1; // One scale step above 100%
+            if (relative > Marshal.ReadInt32(data, 28)) throw new Exception("125% scaling is unavailable.");
+            Marshal.WriteInt32(data, 0, -4); // SET_DPI_SCALE
+            Marshal.WriteInt32(data, 4, 24);
+            Marshal.WriteInt32(data, 20, relative);
+            status = DisplayConfigSetDeviceInfo(data);
+            if (status != 0) throw new Exception($"SET_DPI_SCALE returned {status}.");
+        } finally {
+            Marshal.FreeHGlobal(data);
+            Marshal.FreeHGlobal(mode);
+            Marshal.FreeHGlobal(path);
+        }
+    }
 }
 '@
+
+if ($MatchReportedDisplay) {
+    try { [Repro229]::SetResolution() }
+    catch { Write-Warning "Could not set 2560x1440. $($_.Exception.Message)" }
+    try { [Repro229]::SetScale125() }
+    catch { Write-Warning "Could not set 125% scaling. $($_.Exception.Message)" }
+    Start-Sleep -Seconds 2
+}
+
+function Start-LocalTerminal([IntPtr] $Window) {
+    $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+    $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Local terminal')
+    $type = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $button = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.AndCondition]::new($name, $type))
+    if (!$button) { throw 'The Local terminal button was not found in the window.' }
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
 
 function Get-WindowBounds([IntPtr] $Window) {
     $bounds = [Repro229+Rect]::new()
@@ -129,8 +206,12 @@ try {
                 frames = [ordered]@{}
             }
             $metadata.samples[$mode] = $sample
-            foreach ($frame in 'startup', 'settled', 'resized') {
+            $frames = if ($OpenLocalTerminal) { 'startup', 'settled', 'terminal', 'resized' } else { 'startup', 'settled', 'resized' }
+            foreach ($frame in $frames) {
                 if ($frame -eq 'settled') {
+                    Start-Sleep -Seconds 10
+                } elseif ($frame -eq 'terminal') {
+                    Start-LocalTerminal $handle
                     Start-Sleep -Seconds 10
                 } elseif ($frame -eq 'resized') {
                     $bounds = Get-WindowBounds $handle
