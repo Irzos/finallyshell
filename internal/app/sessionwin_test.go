@@ -182,7 +182,9 @@ func TestCloseSessionWindow(t *testing.T) {
 	if p.userClose(second.kind) {
 		t.Fatal("closed without asking")
 	}
-	untilAsked(t, a, p, 1)
+	p.until(t, "the canceled close", func() bool {
+		return len(p.questions()) == 1 && !a.askingCloseSession
+	})
 	q := p.questions()[0]
 	if q.Message != locales.ConfirmCloseAllSessionsTitle() || q.OK != locales.CloseAllSessions() || q.Parent != second.kind {
 		t.Errorf("question %+v", q)
