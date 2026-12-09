@@ -57,18 +57,26 @@ func (a *App) copyRemoteFiles(s *Session, names []string) {
 	if s.sftp == nil || s.files.cwd == "" || len(names) == 0 {
 		return
 	}
-	srcs := make([]string, len(names))
-	for i, name := range names {
-		if path.Base(name) != name || filepath.Base(name) != name || !filepath.IsLocal(name) || name == "." {
-			a.notify(locales.BadFileName())
-			return
-		}
-		srcs[i] = path.Join(s.files.cwd, name)
+	srcs := remoteFileSources(s.files.cwd, names)
+	if srcs == nil {
+		a.notify(locales.BadFileName())
+		return
 	}
 	a.enqueue(&transferJob{
 		sess: s, sftp: s.sftp, dir: download, src: srcs[0], srcs: srcs,
 		copyID: a.transfers.nextClipboardCopy(),
 	})
+}
+
+func remoteFileSources(dir string, names []string) []string {
+	srcs := make([]string, len(names))
+	for i, name := range names {
+		if path.Base(name) != name || filepath.Base(name) != name || !filepath.IsLocal(name) || name == "." {
+			return nil
+		}
+		srcs[i] = path.Join(dir, name)
+	}
+	return srcs
 }
 
 func (q *transferQueue) nextClipboardCopy() uint64 {
@@ -81,10 +89,10 @@ func (q *transferQueue) nextClipboardCopy() uint64 {
 	return q.clipboardID
 }
 
-// newClipboardDir makes a directory for one copy attempt inside this run's
+// newStagingDir makes a directory for one transfer inside this run's
 // staging root. It creates the root, and locks it, on first use and again
 // whenever the root or its lock file has gone, e.g. to a temp cleaner.
-func (q *transferQueue) newClipboardDir() (string, error) {
+func (q *transferQueue) newStagingDir(prefix string) (string, error) {
 	if q.clipboardRoot != "" && !q.clipboardRootIntact() {
 		q.dropClipboardRoot()
 	}
@@ -100,7 +108,7 @@ func (q *transferQueue) newClipboardDir() (string, error) {
 		}
 		q.clipboardRoot, q.clipboardLock = root, lock
 	}
-	return os.MkdirTemp(q.clipboardRoot, "")
+	return os.MkdirTemp(q.clipboardRoot, prefix)
 }
 
 // clipboardRootIntact reports whether the lock file this run holds is
@@ -118,7 +126,7 @@ func (q *transferQueue) dropClipboardRoot() {
 	q.clipboardRoot, q.clipboardLock = "", nil
 }
 
-func (a *App) stageClipboardCopy(ctx context.Context, t *transferJob, report remotefs.ArchiveProgress) ([]string, error) {
+func (a *App) stageLocalFiles(ctx context.Context, t *transferJob, report remotefs.ArchiveProgress) ([]string, error) {
 	return remotefs.StageClipboardFiles(ctx, t.sftp, t.srcs, t.copyDir, func(total int64) {
 		a.post(func() {
 			t.total = total

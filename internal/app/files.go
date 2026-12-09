@@ -322,8 +322,13 @@ func (a *App) filePanel(c *ui.Context) {
 // dropZone makes e take files dropped from the system's file manager, to
 // upload them into dir, and outlines it while they are over it.
 func (a *App) dropZone(e ui.Element, s *Session, dir string) {
+	if a.fileDrag != nil && a.fileDrag.native {
+		return
+	}
 	if files := e.DroppedFiles(); len(files) > 0 && dir != "" {
-		a.upload(s, files, dir)
+		if files = slices.DeleteFunc(slices.Clone(files), a.transfers.isDragDownloadFile); len(files) > 0 {
+			a.upload(s, files, dir)
+		}
 	}
 	if e.FileDragOver() && dir != "" {
 		e.Border(2, theme.Accent).Background(theme.Accent.Alpha(0.06))
@@ -386,16 +391,16 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 	f.table.DragRows = a.fileMoveRows(s, entries)
 	zone := ui.Column(c).Fill()
 	a.dropZone(zone, s, f.cwd)
-	over := zone.FileDragOver() && f.cwd != ""
+	over := (a.fileDrag == nil || !a.fileDrag.native) && zone.FileDragOver() && f.cwd != ""
 	zone.Children(func() {
 		t := ui.Table(c, &f.table, fileColumns(), len(entries), func(row, col int) {
 			e := entries[row]
 			if e.IsDir() {
 				// A folder, or a link to one, takes rows dropped on it.
-				a.folderCell(c, s, e, col, func() { a.fileCell(c, f, e, col) })
+				a.folderCell(c, s, e, col, func() { a.fileCell(c, s, e, col) })
 				return
 			}
-			a.fileCell(c, f, e, col)
+			a.fileCell(c, s, e, col)
 		}).Grow(1)
 		if f.focusTable && f.table.Focus(c) {
 			f.focusTable = false
@@ -433,12 +438,15 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 		a.fileMenuOn(t, func(m *ui.Menu) {
 			a.fileContextMenu(m, c, tableFileTarget(s))
 		})
-		if hint := f.moveHint; hint != "" {
-			ui.Text(c, locales.DropToMove(hint)).Padding(6, 12).Radius(6).
-				Background(theme.Accent).TextColor(theme.AccentText).
-				Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(12)
-		} else if over {
-			ui.Text(c, locales.DropToUpload(f.cwd)).Padding(6, 12).Radius(6).
+		hint := a.fileDownloadHint(c, s)
+		switch {
+		case f.moveHint != "":
+			hint = locales.DropToMove(f.moveHint)
+		case over:
+			hint = locales.DropToUpload(f.cwd)
+		}
+		if hint != "" {
+			ui.Text(c, hint).Padding(6, 12).Radius(6).
 				Background(theme.Accent).TextColor(theme.AccentText).
 				Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(12)
 		}
@@ -446,15 +454,15 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 }
 
 // fileCell builds the cell of e in the column col of the file table.
-func (a *App) fileCell(c *ui.Context, f *fileState, e remotefs.Entry, col int) {
+func (a *App) fileCell(c *ui.Context, s *Session, e remotefs.Entry, col int) {
 	switch col {
 	case 0:
 		// A chosen row keeps the table's text color, which shows on
 		// the accent.
-		chosen := f.chosen.Has(e.Name)
-		ui.Row(c).Gap(6).Children(func() {
+		chosen := s.files.chosen.Has(e.Name)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			a.entryIcon(c, e)
-			name := ui.Text(c, e.Name).SingleLine()
+			name := ui.Text(c, e.Name).SingleLine().Shrink(1).MinWidth(0)
 			if e.Broken && !chosen {
 				name.TextColor(theme.Danger)
 			}
@@ -464,6 +472,10 @@ func (a *App) fileCell(c *ui.Context, f *fileState, e remotefs.Entry, col int) {
 				if !chosen {
 					target.TextColor(theme.TextMuted)
 				}
+			}
+			if !e.Broken {
+				ui.Spacer(c)
+				a.fileDownloadHandle(c, s, e.Name, chosen)
 			}
 		})
 	case 1:

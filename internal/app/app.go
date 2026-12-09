@@ -258,6 +258,7 @@ type App struct {
 	saveSettings func(config.Settings) error
 
 	transfers transferQueue
+	fileDrag  *fileDownloadDrag
 
 	// The connection manager's window.
 	manager managerState

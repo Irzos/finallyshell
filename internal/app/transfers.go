@@ -59,7 +59,8 @@ type transferJob struct {
 	skipped remotefs.SkippedLinks // the links an archive download did not make
 
 	copyID    uint64 // nonzero for a copy to the file clipboard
-	copyDir   string // private directory while the copy is in flight
+	drag      *fileDownloadDrag
+	copyDir   string // private staging directory for clipboard copies and drags
 	sourceDir string // clipboard directory held while this upload is pending or active
 
 	state      transferState
@@ -95,11 +96,11 @@ type transferQueue struct {
 	shown   taskbarState     // what the app's icon shows of them
 
 	clipboardID   uint64         // latest user request across all sessions
-	clipboardRoot string         // private directory for all copy attempts this run
+	clipboardRoot string         // private directory for copies and drags this run
 	clipboardLock *os.File       // lock file held open in clipboardRoot (filecopy.go)
 	clipboardDir  string         // directory backing the last successful copy
-	clipboardRefs map[string]int // clipboard, pending confirmations, and uploads
-	clipboardIO   sync.WaitGroup // workers reading, staging, or removing clipboard files
+	clipboardRefs map[string]int // clipboard, drags, pending confirmations, and uploads
+	clipboardIO   sync.WaitGroup // workers reading, staging, or removing temporary files
 }
 
 func (q *transferQueue) init() { q.clipboardRefs = make(map[string]int) }
@@ -297,16 +298,24 @@ func (a *App) pump() {
 
 func (a *App) run(t *transferJob) {
 	q := &a.transfers
-	if t.copyID != 0 {
-		dir, err := q.newClipboardDir()
+	staged := t.copyID != 0 || t.drag != nil
+	if staged {
+		prefix := ""
+		if t.drag != nil {
+			prefix = dragDownloadTempPrefix
+		}
+		dir, err := q.newStagingDir(prefix)
 		if err != nil {
 			t.state, t.err = transferFailed, err
+			if t.drag != nil {
+				a.notifyFileDragError(t, err)
+			}
 			return
 		}
 		t.copyDir = dir
 	}
-	usesClipboard := t.copyID != 0 || t.sourceDir != ""
-	if usesClipboard {
+	usesTemporaryFiles := staged || t.sourceDir != ""
+	if usesTemporaryFiles {
 		q.clipboardIO.Add(1)
 	}
 	q.running++
@@ -330,17 +339,20 @@ func (a *App) run(t *transferJob) {
 		var skipped remotefs.SkippedLinks
 		var paths []string
 		var err error
-		if t.copyID != 0 {
-			paths, err = a.stageClipboardCopy(ctx, t, report)
+		if staged {
+			paths, err = a.stageLocalFiles(ctx, t, report)
 		} else {
 			local, skipped, err = a.transfer(ctx, t, report)
 		}
-		if usesClipboard {
+		if usesTemporaryFiles {
 			q.clipboardIO.Done()
 		}
 		a.post(func() {
 			if t.copyID != 0 {
 				err = a.finishClipboardCopy(ctx, t, paths, err)
+			}
+			if t.drag != nil {
+				err = a.finishDragPreparation(ctx, t, paths, err)
 			}
 			q.releaseClipboardDir(t.sourceDir)
 			cancel()
@@ -483,6 +495,9 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 		if t.copyID != 0 {
 			detail = locales.CopyToClipboard() + " · " + t.sess.label()
 		}
+		if t.drag != nil {
+			detail = locales.DragDownload() + " · " + t.sess.label()
+		}
 		ui.Icon(c, ic).FontSize(16).TextColor(theme.TextMuted)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(c).Gap(8).Children(func() {
@@ -521,6 +536,9 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 				a.cancelTransfer(t)
 			}
 		case t.state == transferFailed || t.state == transferCanceled:
+			if t.drag != nil {
+				break // another try needs a new pointer gesture
+			}
 			if a.canRetryOverSFTP(t) && smallButton(c, locales.RetryOverSftp()).Clicked() {
 				a.retryOverSFTP(t)
 			}

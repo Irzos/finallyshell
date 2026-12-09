@@ -1194,6 +1194,36 @@ func (msgs Messages) CopyToClipboard() string {
 	return Catalog.Format(msgs.locale, "copyToClipboard", nil)
 }
 
+// DragDownload says "Drag to a local folder"
+// in the language the app shows.
+func DragDownload() string { return In(i18n.Locale()).DragDownload() }
+
+// DragDownload says "Drag to a local folder"
+// in the language of msgs.
+func (msgs Messages) DragDownload() string {
+	return Catalog.Format(msgs.locale, "dragDownload", nil)
+}
+
+// DragDownloadPreparing says "Preparing files. Keep holding the mouse button."
+// in the language the app shows.
+func DragDownloadPreparing() string { return In(i18n.Locale()).DragDownloadPreparing() }
+
+// DragDownloadPreparing says "Preparing files. Keep holding the mouse button."
+// in the language of msgs.
+func (msgs Messages) DragDownloadPreparing() string {
+	return Catalog.Format(msgs.locale, "dragDownloadPreparing", nil)
+}
+
+// DragDownloadReady says "Files ready. Continue dragging to a local folder."
+// in the language the app shows.
+func DragDownloadReady() string { return In(i18n.Locale()).DragDownloadReady() }
+
+// DragDownloadReady says "Files ready. Continue dragging to a local folder."
+// in the language of msgs.
+func (msgs Messages) DragDownloadReady() string {
+	return Catalog.Format(msgs.locale, "dragDownloadReady", nil)
+}
+
 // FileCopyClipboardError says "Could not write to the clipboard: {error}"
 // in the language the app shows.
 func FileCopyClipboardError(error string) string {

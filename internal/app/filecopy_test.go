@@ -236,7 +236,7 @@ func TestRemoteClipboardCopyLatestRequestWins(t *testing.T) {
 	p.tt = tt
 	t.Cleanup(a.CloseAll)
 	stage := func(name string) (*transferJob, []string) {
-		dir, err := a.transfers.newClipboardDir()
+		dir, err := a.transfers.newStagingDir("")
 		if err != nil {
 			t.Fatal(err)
 		}
