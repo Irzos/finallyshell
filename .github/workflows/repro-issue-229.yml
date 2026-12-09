@@ -38,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git -C ../mygo apply ../repro/.github/scripts/issue-229-force-warp.patch
+          git -C ../mygo apply --ignore-space-change ../repro/.github/scripts/issue-229-force-warp.patch
           go mod edit -replace=github.com/egoist/mygo=../mygo
           sudo apt-get update
           sudo apt-get install -y nsis
@@ -119,7 +119,7 @@ jobs:
           go-version-file: mygo/go.mod
           cache-dependency-path: mygo/go.sum
       - name: Force WARP for the renderer tests
-        run: git -C mygo apply ../repro/.github/scripts/issue-229-force-warp.patch
+        run: git -C mygo apply --ignore-space-change ../repro/.github/scripts/issue-229-force-warp.patch
       - name: Compare WARP pixels with CPU and whole-frame rendering
         shell: pwsh
         working-directory: mygo
