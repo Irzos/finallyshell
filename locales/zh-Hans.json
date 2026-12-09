@@ -115,8 +115,6 @@
   "copyPath": "复制路径",
   "copyToClipboard": "复制到剪贴板",
   "dragDownload": "拖到本地文件夹",
-  "dragDownloadPreparing": "正在准备文件，请继续按住鼠标。",
-  "dragDownloadReady": "文件已准备好，继续拖到本地文件夹。",
   "fileCopyClipboardError": "无法写入剪贴板：{error}",
   "fileCopyUnsafeName": "无法复制不安全的文件名：{name}",
   "fileCopyNameConflict": "无法复制 {path}：本地已有同名项目。仅大小写不同的名称也可能冲突。",

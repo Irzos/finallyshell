@@ -322,13 +322,8 @@ func (a *App) filePanel(c *ui.Context) {
 // dropZone makes e take files dropped from the system's file manager, to
 // upload them into dir, and outlines it while they are over it.
 func (a *App) dropZone(e ui.Element, s *Session, dir string) {
-	if a.fileDrag != nil && a.fileDrag.native {
-		return
-	}
 	if files := e.DroppedFiles(); len(files) > 0 && dir != "" {
-		if files = slices.DeleteFunc(slices.Clone(files), a.transfers.isDragDownloadFile); len(files) > 0 {
-			a.upload(s, files, dir)
-		}
+		a.upload(s, files, dir)
 	}
 	if e.FileDragOver() && dir != "" {
 		e.Border(2, theme.Accent).Background(theme.Accent.Alpha(0.06))
@@ -391,7 +386,7 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 	f.table.DragRows = a.fileMoveRows(s, entries)
 	zone := ui.Column(c).Fill()
 	a.dropZone(zone, s, f.cwd)
-	over := (a.fileDrag == nil || !a.fileDrag.native) && zone.FileDragOver() && f.cwd != ""
+	over := zone.FileDragOver() && f.cwd != ""
 	zone.Children(func() {
 		t := ui.Table(c, &f.table, fileColumns(), len(entries), func(row, col int) {
 			e := entries[row]
@@ -438,7 +433,7 @@ func (a *App) fileTable(c *ui.Context, s *Session) {
 		a.fileMenuOn(t, func(m *ui.Menu) {
 			a.fileContextMenu(m, c, tableFileTarget(s))
 		})
-		hint := a.fileDownloadHint(c, s)
+		var hint string
 		switch {
 		case f.moveHint != "":
 			hint = locales.DropToMove(f.moveHint)
@@ -473,7 +468,7 @@ func (a *App) fileCell(c *ui.Context, s *Session, e remotefs.Entry, col int) {
 					target.TextColor(theme.TextMuted)
 				}
 			}
-			if !e.Broken {
+			if !e.Broken && a.plat.FileDragAvailable() {
 				ui.Spacer(c)
 				a.fileDownloadHandle(c, s, e.Name, chosen)
 			}

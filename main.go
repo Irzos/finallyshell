@@ -12,6 +12,7 @@ import (
 
 	"finallyshell/internal/app"
 	"finallyshell/internal/config"
+	"finallyshell/internal/filedrag"
 	"finallyshell/locales"
 
 	"github.com/egoist/mygo"
@@ -54,6 +55,30 @@ func (p *platform) Post(fn func()) {
 func (p *platform) Redraw() {
 	p.win.Invalidate()
 	p.redrawChildren()
+}
+
+func (p *platform) FileDragAvailable() bool { return filedrag.Available }
+
+func (p *platform) StartFileDrag(kind app.WindowKind, source filedrag.Source) error {
+	w := p.win
+	if kind != app.WindowMain {
+		child := p.windows[kind]
+		if child == nil {
+			return os.ErrClosed
+		}
+		w = child.win
+	}
+	if filedrag.NeedsDeferredStart {
+		// Windows runs a nested OLE event loop. Enter it after MyGo's
+		// pointer callback returns and the current input is committed.
+		w.Update(func() {
+			if err := filedrag.Start(w.NativeHandle(), source); err != nil {
+				source.Done(err)
+			}
+		})
+		return nil
+	}
+	return filedrag.Start(w.NativeHandle(), source)
 }
 
 func (p *platform) redrawChildren() {

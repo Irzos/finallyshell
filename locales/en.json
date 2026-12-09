@@ -179,8 +179,6 @@
   "copyPath": "Copy path",
   "copyToClipboard": "Copy to clipboard",
   "dragDownload": "Drag to a local folder",
-  "dragDownloadPreparing": "Preparing files. Keep holding the mouse button.",
-  "dragDownloadReady": "Files ready. Continue dragging to a local folder.",
   "fileCopyClipboardError": "Could not write to the clipboard: {error}",
   "fileCopyUnsafeName": "Cannot copy an unsafe file name: {name}",
   "fileCopyNameConflict": "Cannot copy {path}: another item has the same local name. Names that differ only by case may conflict.",

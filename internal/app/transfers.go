@@ -58,10 +58,10 @@ type transferJob struct {
 	current string                // the file an archive transfer is at
 	skipped remotefs.SkippedLinks // the links an archive download did not make
 
-	copyID    uint64 // nonzero for a copy to the file clipboard
-	drag      *fileDownloadDrag
-	copyDir   string // private staging directory for clipboard copies and drags
-	sourceDir string // clipboard directory held while this upload is pending or active
+	copyID     uint64              // nonzero for a copy to the file clipboard
+	dragResult func(string, error) // completion of a native drag's staging
+	copyDir    string              // private staging directory for clipboard copies and drags
+	sourceDir  string              // clipboard directory held while this upload is pending or active
 
 	state      transferState
 	err        error
@@ -131,6 +131,9 @@ func (q *transferQueue) stop(t *transferJob) {
 	if t.state == transferWaiting {
 		t.state = transferCanceled
 		q.releaseClipboardDir(t.sourceDir)
+		if t.dragResult != nil {
+			t.dragResult("", context.Canceled)
+		}
 	}
 }
 
@@ -298,17 +301,17 @@ func (a *App) pump() {
 
 func (a *App) run(t *transferJob) {
 	q := &a.transfers
-	staged := t.copyID != 0 || t.drag != nil
+	staged := t.copyID != 0 || t.dragResult != nil
 	if staged {
 		prefix := ""
-		if t.drag != nil {
+		if t.dragResult != nil {
 			prefix = dragDownloadTempPrefix
 		}
 		dir, err := q.newStagingDir(prefix)
 		if err != nil {
 			t.state, t.err = transferFailed, err
-			if t.drag != nil {
-				a.notifyFileDragError(t, err)
+			if t.dragResult != nil {
+				t.dragResult("", err)
 			}
 			return
 		}
@@ -351,8 +354,11 @@ func (a *App) run(t *transferJob) {
 			if t.copyID != 0 {
 				err = a.finishClipboardCopy(ctx, t, paths, err)
 			}
-			if t.drag != nil {
-				err = a.finishDragPreparation(ctx, t, paths, err)
+			if t.dragResult != nil {
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				q.finishDragPreparation(t, err)
 			}
 			q.releaseClipboardDir(t.sourceDir)
 			cancel()
@@ -495,7 +501,7 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 		if t.copyID != 0 {
 			detail = locales.CopyToClipboard() + " · " + t.sess.label()
 		}
-		if t.drag != nil {
+		if t.dragResult != nil {
 			detail = locales.DragDownload() + " · " + t.sess.label()
 		}
 		ui.Icon(c, ic).FontSize(16).TextColor(theme.TextMuted)
@@ -536,7 +542,7 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 				a.cancelTransfer(t)
 			}
 		case t.state == transferFailed || t.state == transferCanceled:
-			if t.drag != nil {
+			if t.dragResult != nil {
 				break // another try needs a new pointer gesture
 			}
 			if a.canRetryOverSFTP(t) && smallButton(c, locales.RetryOverSftp()).Clicked() {

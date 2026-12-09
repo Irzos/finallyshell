@@ -11,6 +11,7 @@ import (
 
 	"finallyshell/internal/cloudsync"
 	"finallyshell/internal/config"
+	"finallyshell/internal/filedrag"
 	"finallyshell/internal/importer"
 	"finallyshell/internal/widgets"
 	"finallyshell/locales"
@@ -73,6 +74,10 @@ type Platform interface {
 	// opens with other apps.
 	TempDir() string
 	WriteClipboardData(transfer.Data) error
+	// StartFileDrag offers files to the desktop without fetching them
+	// until a native destination requests the dropped files.
+	StartFileDrag(WindowKind, filedrag.Source) error
+	FileDragAvailable() bool
 	// SetLocale shows the language of tag, or the system's for "".
 	SetLocale(tag string)
 	// Languages are the languages the app is written in.

@@ -1,15 +1,14 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"finallyshell/locales"
 
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,7 +29,7 @@ func fileDownloadHandleCenter(t *testing.T, tt *ui.Tester, name string) (float32
 	return 0, 0
 }
 
-func TestFileDragDownloadSelection(t *testing.T) {
+func TestFileDragDownloadStartsAfterDrop(t *testing.T) {
 	a, p, tt, s, remote := newSearchFixture(t)
 	if err := os.Mkdir(filepath.Join(remote, "src", "empty"), 0o755); err != nil {
 		t.Fatal(err)
@@ -38,97 +37,66 @@ func TestFileDragDownloadSelection(t *testing.T) {
 	tt.ClickAt(rowCenter(t, tt, "alpha.txt"))
 	x, y := rowCenter(t, tt, "src")
 	tt.ClickAtWith(ui.Cmd, x, y)
-	if len(s.files.chosenNames()) != 2 {
-		t.Fatalf("selected files = %v", s.files.chosenNames())
-	}
 	tt.SetClipboard("existing clipboard")
 	x, y = fileDownloadHandleCenter(t, tt, "alpha.txt")
 	tt.Press(x, y)
-	if len(a.transfers.jobs) != 0 {
-		t.Fatal("pressing the handle without dragging started a transfer")
+	if p.dragSource != nil {
+		t.Fatal("a press alone started a drag")
 	}
 	tt.Move(x+8, y)
-	if len(a.transfers.jobs) != 1 || a.fileDrag == nil {
-		t.Fatal("dragging the handle did not queue preparation")
+	drag := p.dragSource
+	if drag == nil || len(drag.Entries) != 2 || len(a.transfers.jobs) != 0 {
+		t.Fatal("the gesture should offer the selection without downloading it")
 	}
-	d := a.fileDrag
-	p.until(t, "the drag's local files", d.job.finished)
-	if d.job.state != transferDone || d.job.done != d.job.total {
-		t.Fatalf("preparation state = %v, bytes = %d/%d, error = %v", d.job.state, d.job.done, d.job.total, d.job.err)
+	entries, err := drag.Describe(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	tt.Frame()
-	if !tt.HasText(locales.DragDownloadReady()) || d.native {
-		t.Fatal("the held gesture did not reach the ready state")
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name)
 	}
-	staged := d.dir
-	paths, err := d.data.Files()
-	if err != nil || !slices.Equal(paths, []string{filepath.Join(staged, "src"), filepath.Join(staged, "alpha.txt")}) {
-		t.Fatalf("offered paths = %q, error = %v", paths, err)
+	if !slices.Equal(names, []string{"src", "src/empty", "src/main.go", "alpha.txt"}) || len(a.transfers.jobs) != 0 {
+		t.Fatalf("describing the selection returned %v and queued %d jobs", names, len(a.transfers.jobs))
 	}
-	if info, err := os.Stat(filepath.Join(staged, "src", "empty")); err != nil || !info.IsDir() {
-		t.Fatalf("empty remote directory was not staged: %v", err)
+	// Finder can request writing after the native drag has ended.
+	drag.Done(nil)
+	p.until(t, "the drag to end", func() bool { return a.fileDrag == nil })
+	var dir string
+	var stageErr error
+	accepted := false
+	drag.Stage(func(root string, err error) { dir, stageErr, accepted = root, err, true })
+	p.until(t, "the dropped files", func() bool { return accepted })
+	if stageErr != nil || len(a.transfers.jobs) != 1 {
+		t.Fatalf("staging after drop: %v, %d jobs", stageErr, len(a.transfers.jobs))
 	}
-	if got, err := os.ReadFile(filepath.Join(staged, "src", "main.go")); err != nil || string(got) != "package main\n" {
+	job := a.transfers.jobs[0]
+	if job.state != transferDone || job.done != job.total || job.done == 0 {
+		t.Fatalf("download state = %v, progress = %d/%d", job.state, job.done, job.total)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "src", "main.go")); err != nil || string(got) != "package main\n" {
 		t.Fatalf("staged file content = %q, error = %v", got, err)
 	}
-	tt.Move(x+16, y)
-	if a.fileDrag != d || !d.native {
-		t.Fatal("continuing the original gesture did not start a native drag")
+	if info, err := os.Stat(filepath.Join(dir, "src", "empty")); err != nil || !info.IsDir() {
+		t.Fatalf("empty remote directory was not staged: %v", err)
 	}
-	if got := tt.Clipboard(); got != "existing clipboard" {
-		t.Fatalf("dragging changed the clipboard to %q", got)
-	}
-	if !a.transfers.isDragDownloadFile(paths[0]) || len(s.files.chosenNames()) != 2 {
-		t.Fatal("the export lost its source identity or changed the selection")
-	}
-	got, err := os.ReadFile(filepath.Join(staged, "alpha.txt"))
-	if err != nil || string(got) != strings.Repeat("a", 300) {
-		t.Fatalf("staged alpha.txt has %d bytes, error = %v", len(got), err)
-	}
-	a.finishFileDownloadDrag(d, transfer.Result{Operation: transfer.Copy})
-	tt.Key(ui.Modifiers(0), ui.KeyEscape) // end the tester's native session
-	if _, err := os.Stat(paths[0]); err != nil {
-		t.Fatalf("the file manager's source did not survive completion: %v", err)
-	}
-	x, y = tableRowCenter(t, tt, "alpha.txt")
-	tt.DropFiles(x, y, paths[1])
-	if len(a.transfers.jobs) != 1 {
-		t.Fatal("dropping the temporary file back into the app queued an upload")
+	if tt.Clipboard() != "existing clipboard" || len(s.files.chosenNames()) != 2 {
+		t.Fatal("the drag changed the clipboard or selection")
 	}
 }
 
-func TestFileDragDownloadCancel(t *testing.T) {
+func TestFileDragDownloadCancelBeforeDrop(t *testing.T) {
 	a, p, tt, _, _ := newSearchFixture(t)
 	x, y := fileDownloadHandleCenter(t, tt, "alpha.txt")
 	tt.Press(x, y)
 	tt.Move(x+8, y)
-	d := a.fileDrag
-	if d == nil || d.job.id == 0 {
-		t.Fatal("preparation did not start")
-	}
-	dir := d.job.copyDir
-	tt.Release(x+8, y)
-	p.until(t, "canceled preparation", d.job.finished)
-	if a.fileDrag != nil || d.job.state != transferCanceled {
-		t.Fatalf("early release left active drag %v and transfer state %v", a.fileDrag, d.job.state)
-	}
-	a.transfers.clipboardIO.Wait()
-	assertClipboardDirRemoved(t, dir)
-
-	tt.Press(x, y)
-	tt.Move(x+8, y)
-	d = a.fileDrag
-	p.until(t, "the drag to prepare", d.job.finished)
-	tt.Frame()
-	dir = d.dir
-	tt.Move(x+16, y)
-	if !d.native {
+	if p.dragSource == nil {
 		t.Fatal("the native drag did not start")
 	}
-	tt.Key(0, ui.KeyEscape)
-	if a.fileDrag != nil || d.job.state != transferCanceled {
-		t.Fatal("canceling the native drag left a live drag or a completed transfer")
+	p.dragSource.Done(nil)
+	p.until(t, "canceled drag", func() bool { return a.fileDrag == nil })
+	tt.Release(x+8, y)
+	if len(a.transfers.jobs) != 0 || a.transfers.clipboardRoot != "" {
+		t.Fatal("a canceled drag started a download")
 	}
-	a.transfers.clipboardIO.Wait()
-	assertClipboardDirRemoved(t, dir)
 }

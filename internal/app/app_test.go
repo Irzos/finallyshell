@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"finallyshell/internal/config"
+	"finallyshell/internal/filedrag"
 	"finallyshell/internal/monitor"
 	"finallyshell/internal/remotefs"
 	"finallyshell/locales"
@@ -32,6 +33,7 @@ type fakePlatform struct {
 	opened       []string // what OpenFiles returns
 	shown        []string
 	clipboardErr error
+	dragSource   *filedrag.Source
 	fakeWindows
 	fakeSystem
 	fakeFilePicker
@@ -58,6 +60,11 @@ func (p *fakePlatform) OpenFiles(WindowKind, string, bool) ([]string, error) { r
 func (p *fakePlatform) DownloadsDir() string                                 { return p.downloads }
 func (p *fakePlatform) ShowInFolder(path string)                             { p.shown = append(p.shown, path) }
 func (p *fakePlatform) TempDir() string                                      { return filepath.Join(p.downloads, "opened") }
+func (p *fakePlatform) FileDragAvailable() bool                              { return true }
+func (p *fakePlatform) StartFileDrag(_ WindowKind, source filedrag.Source) error {
+	p.dragSource = &source
+	return nil
+}
 func (p *fakePlatform) WriteClipboardData(data transfer.Data) error {
 	if p.clipboardErr != nil {
 		return p.clipboardErr

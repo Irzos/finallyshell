@@ -1849,14 +1849,10 @@ until that upload finishes. At startup the app deletes such folders left
 by instances that have exited, for example after a crash, and keeps those
 of instances still running.
 
-To drag a download to a local folder, start from the download icon in a
-file row's Name column and keep holding the mouse button while the
-transfer queue prepares the files. Once ready, continue dragging into
-Finder, Explorer, or your file manager and release there. Dragging the
-handle of a selected row prepares the entire visible selection. Releasing
-the button before the drag is ready cancels it. Files offered in a
-successful drop are kept in the app's temporary folder until it exits
-so the file manager can finish copying them.
+On macOS and Windows, drag the download icon in a file row's Name column
+into a folder in Finder or File Explorer. The transfer starts after the
+file manager accepts the drop. Dragging the icon of a selected row
+downloads the visible selection. Follow the progress in Transfers.
 
 ### Archive transfer
 
