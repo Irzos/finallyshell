@@ -191,7 +191,9 @@ try {
     $modes = if ($CompareFullRedraw) { 'default', 'full-redraw', 'cpu' } else { 'default', 'cpu' }
     foreach ($mode in $modes) {
         $env:MYGO_GPU = if ($mode -eq 'cpu') { '0' } else { $null }
-        $env:MYGO_PARTIAL = if ($mode -eq 'full-redraw') { '0' } else { $null }
+        if ($CompareFullRedraw) {
+            $env:MYGO_PARTIAL = if ($mode -eq 'full-redraw') { '0' } else { $null }
+        }
         $stderr = Join-Path $out.FullName "$mode-stderr.log"
         $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -RedirectStandardError $stderr -PassThru
         $launch = [Diagnostics.Stopwatch]::StartNew()
