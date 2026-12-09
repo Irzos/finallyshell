@@ -1,0 +1,35 @@
+--- a/internal/gpu/d3d11/device/device.go
++++ b/internal/gpu/d3d11/device/device.go
+@@ -4,6 +4,7 @@
+ 
+ import (
+ 	"fmt"
++	"log"
+ 	"syscall"
+ 	"unsafe"
+ )
+@@ -33,16 +34,14 @@
+ 	}
+ 	levels := []uint32{0xb000, 0xa100, 0xa000} // 11_0, 10_1, 10_0
+ 	const bgraSupport = 0x20
+-	const hardware, warp = 1, 5
+-	var hr uintptr
+-	for _, driver := range []uintptr{hardware, warp} {
+-		var level uint32
+-		hr, _, _ = procD3D11CreateDevice.Call(0, driver, 0, bgraSupport,
+-			uintptr(unsafe.Pointer(&levels[0])), uintptr(len(levels)), 7,
+-			uintptr(unsafe.Pointer(&device)), uintptr(unsafe.Pointer(&level)), uintptr(unsafe.Pointer(&context)))
+-		if int32(uint32(hr)) >= 0 {
+-			return device, context, driver == warp, nil
+-		}
++	const warp = 5 // D3D_DRIVER_TYPE_WARP
++	var level uint32
++	hr, _, _ := procD3D11CreateDevice.Call(0, warp, 0, bgraSupport,
++		uintptr(unsafe.Pointer(&levels[0])), uintptr(len(levels)), 7,
++		uintptr(unsafe.Pointer(&device)), uintptr(unsafe.Pointer(&level)), uintptr(unsafe.Pointer(&context)))
++	if int32(uint32(hr)) >= 0 {
++		log.Print("mygo: issue 229 diagnostic created a D3D11 WARP device")
++		return device, context, true, nil
+ 	}
+ 	return 0, 0, false, fmt.Errorf("d3d11: cannot create a device: %#x", uint32(hr))
+ }

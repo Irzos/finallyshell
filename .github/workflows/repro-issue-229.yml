@@ -1,5 +1,5 @@
 name: Reproduce issue 229
-run-name: Check Windows frame colors and partial redraw for issue 229
+run-name: Compare partial and full redraw with D3D11 WARP for issue 229
 on:
   push:
     branches: [repro/issue-229-windows-gpu]
@@ -15,16 +15,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          path: repro
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
           # The source used by the upstream 0.4.1-preview.8 Windows build.
           ref: f908ad851a3fc60d70ef027ebdeb9891f4f9418e
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: egoist/mygo
+          ref: 8f07b6f282873fd526a4f8153d727063b00dcdeb # v0.8.1
+          path: mygo
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
-      - name: Build the portable Windows AMD64 preview
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - name: Build the portable Windows AMD64 preview with WARP forced
+        working-directory: app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          git -C ../mygo apply ../repro/.github/scripts/issue-229-force-warp.patch
+          go mod edit -replace=github.com/egoist/mygo=../mygo
           sudo apt-get update
           sudo apt-get install -y nsis
           jq '.version = "0.4.1-preview.8"' mygo.json > mygo.json.tmp
@@ -34,12 +49,12 @@ jobs:
           .github/scripts/build-with-retries.sh go tool mygo build -platform windows/amd64 -o dist
       - uses: actions/upload-artifact@v7
         with:
-          name: finallyshell-0.4.1-preview.8-rebuilt-windows-amd64
+          name: finallyshell-0.4.1-preview.8-warp-windows-amd64
           path: |
-            dist/windows-amd64/Finallyshell.exe
-            dist/windows-amd64/ghostty-vt.dll
-            dist/windows-amd64/LICENSE.txt
-            dist/windows-amd64/THIRD_PARTY_LICENSES.txt
+            app/dist/windows-amd64/Finallyshell.exe
+            app/dist/windows-amd64/ghostty-vt.dll
+            app/dist/windows-amd64/LICENSE.txt
+            app/dist/windows-amd64/THIRD_PARTY_LICENSES.txt
           if-no-files-found: error
 
   compare:
@@ -56,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: finallyshell-0.4.1-preview.8-rebuilt-windows-amd64
+          name: finallyshell-0.4.1-preview.8-warp-windows-amd64
           path: app
       - name: Capture and compare Windows rendering paths
         shell: pwsh
@@ -67,6 +82,18 @@ jobs:
           -Executable ./app/Finallyshell.exe
           -Evidence ./issue-229-evidence
           -MatchReportedDisplay -OpenLocalTerminal -CompareFullRedraw
+      - name: Verify WARP and redraw mode from the frame logs
+        shell: pwsh
+        run: |
+          $default = Get-Content issue-229-evidence/default-stderr.log -Raw
+          $whole = Get-Content issue-229-evidence/full-redraw-stderr.log -Raw
+          $device = 'issue 229 diagnostic created a D3D11 WARP device'
+          if ($default -notmatch $device -or $whole -notmatch $device) {
+            throw 'Both comparison runs must create a WARP device.'
+          }
+          if ($default -notmatch '\bredrew\b' -or $whole -match '\bredrew\b') {
+            throw 'Only the default run should log partially redrawn frames.'
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -79,14 +106,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          path: repro
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
           repository: egoist/mygo
           ref: 8f07b6f282873fd526a4f8153d727063b00dcdeb # v0.8.1
+          path: mygo
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
-      - name: Compare D3D11 pixels with CPU and whole-frame rendering
+          go-version-file: mygo/go.mod
+          cache-dependency-path: mygo/go.sum
+      - name: Force WARP for the renderer tests
+        run: git -C mygo apply ../repro/.github/scripts/issue-229-force-warp.patch
+      - name: Compare WARP pixels with CPU and whole-frame rendering
         shell: pwsh
+        working-directory: mygo
         run: >-
           go test -v -short -count=1
           -run '^(TestNew|TestDrawsAsTheCPURenderer|TestClassesDrawAsTheGeneralShader|TestPartialFramesMatchWhole|TestPresentsInPart|TestComposed)$'
