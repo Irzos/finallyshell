@@ -1,5 +1,5 @@
 name: Reproduce issue 229
-run-name: Compare GPU and CPU rendering for issue 229 on Windows
+run-name: Check Windows frame colors and partial redraw for issue 229
 on:
   push:
     branches: [repro/issue-229-windows-gpu]
@@ -60,13 +60,34 @@ jobs:
           path: app
       - name: Capture and compare Windows rendering paths
         shell: pwsh
+        env:
+          MYGO_FRAME_STATS: all
         run: >-
           ./.github/scripts/repro-issue-229.ps1
           -Executable ./app/Finallyshell.exe
           -Evidence ./issue-229-evidence
-          -MatchReportedDisplay -OpenLocalTerminal
+          -MatchReportedDisplay -OpenLocalTerminal -CompareFullRedraw
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: issue-229-${{ matrix.runner }}-evidence
           path: issue-229-evidence/
+
+  renderer-tests:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: egoist/mygo
+          ref: 8f07b6f282873fd526a4f8153d727063b00dcdeb # v0.8.1
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Compare D3D11 pixels with CPU and whole-frame rendering
+        shell: pwsh
+        run: >-
+          go test -v -short -count=1
+          -run '^(TestNew|TestDrawsAsTheCPURenderer|TestClassesDrawAsTheGeneralShader|TestPartialFramesMatchWhole|TestPresentsInPart|TestComposed)$'
+          ./internal/gpu/d3d11/...

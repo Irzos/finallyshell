@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $Executable,
     [string] $Evidence = 'issue-229-evidence',
     [switch] $MatchReportedDisplay,
-    [switch] $OpenLocalTerminal
+    [switch] $OpenLocalTerminal,
+    [switch] $CompareFullRedraw
 )
 
 $ErrorActionPreference = 'Stop'
@@ -184,10 +185,13 @@ $modules = 'd3d11.dll', 'dxgi.dll', 'dcomp.dll', 'd3d10warp.dll'
 $oldDpiContext = [Repro229]::SetThreadDpiAwarenessContext([IntPtr] (-4))
 if ($oldDpiContext -eq [IntPtr]::Zero) { throw 'Cannot switch to per-monitor DPI awareness for window capture.' }
 $previousGpu = $env:MYGO_GPU
+$previousPartial = $env:MYGO_PARTIAL
 try {
     $metadata.desktop = [Windows.Forms.SystemInformation]::VirtualScreen.ToString()
-    foreach ($mode in 'default', 'cpu') {
+    $modes = if ($CompareFullRedraw) { 'default', 'full-redraw', 'cpu' } else { 'default', 'cpu' }
+    foreach ($mode in $modes) {
         $env:MYGO_GPU = if ($mode -eq 'cpu') { '0' } else { $null }
+        $env:MYGO_PARTIAL = if ($mode -eq 'full-redraw') { '0' } else { $null }
         $stderr = Join-Path $out.FullName "$mode-stderr.log"
         $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -RedirectStandardError $stderr -PassThru
         $launch = [Diagnostics.Stopwatch]::StartNew()
@@ -201,6 +205,8 @@ try {
             if ($handle -eq [IntPtr]::Zero) { throw "No main window appeared during $mode startup." }
 
             $sample = [ordered]@{
+                mygoGpu = $env:MYGO_GPU
+                mygoPartial = $env:MYGO_PARTIAL
                 dpi = [Repro229]::GetDpiForWindow($handle)
                 windowVisibleAtSeconds = [Math]::Round($launch.Elapsed.TotalSeconds, 2)
                 frames = [ordered]@{}
@@ -244,6 +250,7 @@ try {
     }
 } finally {
     $env:MYGO_GPU = $previousGpu
+    $env:MYGO_PARTIAL = $previousPartial
     $null = [Repro229]::SetThreadDpiAwarenessContext($oldDpiContext)
     $json = $metadata | ConvertTo-Json -Depth 8
     $json | Set-Content -LiteralPath (Join-Path $out.FullName 'comparison.json')
