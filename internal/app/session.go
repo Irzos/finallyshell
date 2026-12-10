@@ -320,22 +320,18 @@ type shellSpec struct {
 	bs    config.BackspaceKey
 	del   config.DeleteKey
 	exec  bool // the host allows exec channels: the monitor, the shell's follower
-	// colors are those the window shows now, which programs asking get
-	// until a view shows the terminal.
-	colors *terminal.Theme
 }
 
 // shellSpec is the spec of h's shells as the settings have it now.
 func (a *App) shellSpec(h *config.Host) shellSpec {
 	bs, del := a.settings.HostBackspace(h), a.settings.HostDelete(h)
 	return shellSpec{
-		topts:  a.terminalOptions(h),
-		pty:    sshx.PTY{Term: h.TermTypeOrDefault(), Erase: eraseChar(bs)},
-		enc:    a.settings.HostEncoding(h),
-		bs:     bs,
-		del:    del,
-		exec:   execAllowed(h),
-		colors: a.termColors(),
+		topts: a.terminalOptions(h),
+		pty:   sshx.PTY{Term: h.TermTypeOrDefault(), Erase: eraseChar(bs)},
+		enc:   a.settings.HostEncoding(h),
+		bs:    bs,
+		del:   del,
+		exec:  execAllowed(h),
 	}
 }
 
@@ -361,7 +357,6 @@ func (a *App) openPaneShell(ctx context.Context, s *Session, p *pane, client *ss
 		shell.Close()
 		return nil, nil, &stepError{"terminal", err}
 	}
-	term.UseTheme(spec.colors)
 	if err := restorePaneHistory(ctx, term, previous); err != nil {
 		term.Close()
 		return nil, nil, err
@@ -398,7 +393,7 @@ func (a *App) keepAlive() sshx.KeepAliveConfig {
 // settings have them; connect adds the shell and its hooks. It reads the
 // settings, so it runs on the UI thread.
 func (a *App) terminalOptions(h *config.Host) terminal.Options {
-	var o terminal.Options
+	o := terminal.Options{Font: a.termFont, Theme: a.termTheme, DarkTheme: a.termTheme}
 	a.mouseOptions(&o)
 	a.keyOptions(&o)
 	a.appearanceOptions(&o)
