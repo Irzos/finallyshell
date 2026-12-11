@@ -1,0 +1,101 @@
+name: Reproduce issue 357 with large downloads
+
+on:
+  push:
+    branches: [repro/issue-357-sftp-download]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FINALLYSHELL_ISSUE357_ROUNDS: "3"
+
+jobs:
+  # The Windows client against an in-process server.
+  windows-inprocess:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run ./tools/natives
+      - name: Download 2 GiB three times
+        env:
+          FINALLYSHELL_ISSUE357_SIZE: "2147483648"
+        run: go test -v -count=1 -timeout=25m ./internal/app -run '^TestIssue357LargeDownload$'
+
+  # The Windows client against Windows' own OpenSSH server.
+  windows-openssh:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run ./tools/natives
+      - name: Start OpenSSH Server with a password user
+        shell: pwsh
+        run: |
+          $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
+          $cap | Format-Table Name, State
+          if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
+          net user fsrepro 'Issue357-fixture!' /add
+          Start-Service sshd
+          Get-Service sshd
+          & 'C:\Windows\System32\OpenSSH\sshd.exe' -V 2>&1 | Out-String
+      - name: Upload 2 GiB, then download it three times
+        env:
+          FINALLYSHELL_TEST_SSH: "fsrepro:Issue357-fixture!@127.0.0.1:22"
+          FINALLYSHELL_ISSUE357_SEED: "2147483648"
+        run: go test -v -count=1 -timeout=35m ./internal/app -run '^TestIssue357LargeDownload$'
+
+  # The Linux client against Ubuntu 26.04's OpenSSH, configured as installed.
+  openssh-ubuntu:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run ./tools/natives
+      - name: Put a 2 GiB archive on the server and start OpenSSH
+        run: |
+          ssh -V
+          sudo useradd --create-home --shell /bin/bash fsrepro
+          echo 'fsrepro:issue357-fixture' | sudo chpasswd
+          head -c 2147483648 /dev/urandom > "$RUNNER_TEMP/order-sys-test.tar.gz"
+          sudo install -o fsrepro -g fsrepro "$RUNNER_TEMP/order-sys-test.tar.gz" /home/fsrepro/
+          echo "FINALLYSHELL_ISSUE357_SHA256=$(sha256sum "$RUNNER_TEMP/order-sys-test.tar.gz" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/order-sys-test.tar.gz"
+          sudo install -d -m 0755 /run/sshd
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/issue357-host"
+          cat > "$RUNNER_TEMP/issue357-sshd.conf" <<CONF
+          ListenAddress 127.0.0.1
+          Port 22357
+          HostKey $RUNNER_TEMP/issue357-host
+          PasswordAuthentication yes
+          KbdInteractiveAuthentication no
+          UsePAM yes
+          AllowUsers fsrepro
+          Subsystem sftp /usr/lib/openssh/sftp-server
+          LogLevel VERBOSE
+          CONF
+          sudo /usr/sbin/sshd -f "$RUNNER_TEMP/issue357-sshd.conf" -E "$RUNNER_TEMP/issue357-sshd.log"
+      - name: Download it three times
+        env:
+          FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
+        run: go test -v -count=1 -timeout=25m ./internal/app -run '^TestIssue357LargeDownload$'
+      - name: Server log
+        if: always()
+        run: sudo tail -n 60 "$RUNNER_TEMP/issue357-sshd.log" || true

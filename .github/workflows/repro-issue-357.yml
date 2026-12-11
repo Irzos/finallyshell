@@ -1,8 +1,6 @@
 name: Reproduce issue 357 SFTP download
 
 on:
-  push:
-    branches: [repro/issue-357-sftp-download]
   workflow_dispatch:
 
 permissions:
