@@ -15,12 +15,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"finallyshell/internal/config"
 	"finallyshell/internal/sshtest"
 	"finallyshell/locales"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 )
 
 const issue357Archive = "order-sys-test.tar.gz"
@@ -86,6 +89,62 @@ func TestIssue357OpenSSH(t *testing.T) {
 	a, p, s := connectTestServer(t)
 	defer a.CloseAll()
 	p.until(t, "OpenSSH SFTP", func() bool { return s.sftp != nil && !s.files.loading })
+	checkIssue357OpenSSHDownloads(t, a, p, s)
+}
+
+// This scenario uses OpenSSH with RekeyLimit 1M and a fresh known_hosts.
+func TestIssue357OpenSSHRekey(t *testing.T) {
+	if os.Getenv("FINALLYSHELL_ISSUE357_REKEY") != "1M" {
+		t.Skip("requires the OpenSSH fixture with RekeyLimit 1M")
+	}
+	a, p, s := connectTestServer(t)
+	defer a.CloseAll()
+	p.until(t, "OpenSSH SFTP", func() bool { return s.sftp != nil && !s.files.loading })
+	known, err := os.ReadFile(filepath.Join(config.Dir(), "known_hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, key, _, _, err := ssh.ParseKnownHosts(known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	a.download(s, []string{issue357Archive}, t.TempDir())
+	job := a.transfers.jobs[len(a.transfers.jobs)-1]
+	p.until(t, "a host-key prompt during rekey", func() bool { return s.hostKeyQ != nil || job.finished() })
+	if job.finished() || s.status != statusConnected || s.hostKeyQ.Fingerprint != ssh.FingerprintSHA256(key) {
+		t.Fatalf("expected the same host key to be prompted during transfer, got %v with job %v and session %v", s.hostKeyQ, job.state, s.status)
+	}
+	t.Logf("same trusted key prompted again during download after %s (%d bytes reported)", time.Since(start).Round(time.Millisecond), job.done)
+
+	// Leave the repeated prompt unanswered so the app's real timeout ends the connection.
+	deadline := time.NewTimer(5*time.Minute + 20*time.Second)
+	defer deadline.Stop()
+	for !job.finished() || s.status != statusClosed {
+		select {
+		case update := <-p.posts:
+			update()
+		case <-deadline.C:
+			t.Fatalf("waiting for host-key timeout: transfer %v, session %v", job.state, s.status)
+		}
+	}
+	if job.state != transferFailed || !errors.Is(job.err, sftp.ErrSSHFxConnectionLost) || s.err != errConnectionLost {
+		t.Fatalf("after host-key timeout: transfer %v, error %v, session %v", job.state, job.err, s.err)
+	}
+	t.Logf("unanswered prompt after %s: %q and %q", time.Since(start).Round(time.Second), locales.TransferFailed(transferErrorText(job.err)), s.statusText())
+
+	a.reconnect(s)
+	p.until(t, "reconnection with the saved host key", func() bool {
+		return s.hostKeyQ != nil || s.status == statusFailed || s.status == statusConnected && s.sftp != nil && !s.files.loading
+	})
+	if s.hostKeyQ != nil || s.status != statusConnected {
+		t.Fatalf("reconnection with the saved host key failed: %v / %v", s.hostKeyQ, s.err)
+	}
+	checkIssue357OpenSSHDownloads(t, a, p, s)
+}
+
+func checkIssue357OpenSSHDownloads(t *testing.T, a *App, p *fakePlatform, s *Session) {
+	t.Helper()
 	want, err := hex.DecodeString(os.Getenv("FINALLYSHELL_ISSUE357_SHA256"))
 	if err != nil || len(want) != sha256.Size {
 		t.Fatal("set FINALLYSHELL_ISSUE357_SHA256 to the hash of the archive in the remote home directory")

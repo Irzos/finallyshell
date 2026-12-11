@@ -67,9 +67,16 @@ jobs:
           EOF
           sudo /usr/sbin/sshd -f "$RUNNER_TEMP/issue357-sshd.conf" -E "$RUNNER_TEMP/issue357-sshd.log"
       - name: Download five archives through the regular SFTP path
+        if: matrix.rekey == 'default'
         env:
           FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
         run: go test -v -count=1 -timeout=90s ./internal/app -run '^TestIssue357OpenSSH$'
+      - name: Reproduce the repeat host-key prompt and wait for the real timeout
+        if: matrix.rekey == '1M'
+        env:
+          FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
+          FINALLYSHELL_ISSUE357_REKEY: 1M
+        run: go test -v -count=1 -timeout=7m ./internal/app -run '^TestIssue357OpenSSHRekey$'
       - name: Record SSH negotiation and rekeys
         if: always()
         run: |
