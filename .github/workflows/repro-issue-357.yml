@@ -39,7 +39,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./tools/natives
-      - name: Start a loopback-only OpenSSH server
+      - name: Prepare the archive on the server and start OpenSSH
         env:
           REKEY: ${{ matrix.rekey }}
         run: |
@@ -48,6 +48,11 @@ jobs:
           ssh -V
           sudo useradd --create-home --shell /bin/bash fsrepro
           echo 'fsrepro:issue357-fixture' | sudo chpasswd
+          dd if=/dev/urandom of="$RUNNER_TEMP/issue357-data.bin" bs=1M count=32 status=none
+          tar czf "$RUNNER_TEMP/order-sys-test.tar.gz" -C "$RUNNER_TEMP" issue357-data.bin
+          sudo install -o fsrepro -g fsrepro "$RUNNER_TEMP/order-sys-test.tar.gz" /home/fsrepro/
+          hash=$(sha256sum "$RUNNER_TEMP/order-sys-test.tar.gz" | cut -d ' ' -f 1)
+          echo "FINALLYSHELL_ISSUE357_SHA256=$hash" >> "$GITHUB_ENV"
           sudo install -d -m 0755 /run/sshd
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/issue357-host"
           cat > "$RUNNER_TEMP/issue357-sshd.conf" <<EOF
@@ -64,10 +69,11 @@ jobs:
       - name: Download five archives through the regular SFTP path
         env:
           FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
-        run: go test -v -count=1 ./internal/app -run '^TestIssue357OpenSSH$'
+        run: go test -v -count=1 -timeout=90s ./internal/app -run '^TestIssue357OpenSSH$'
       - name: Record SSH negotiation and rekeys
         if: always()
         run: |
           if sudo test -f "$RUNNER_TEMP/issue357-sshd.log"; then
             sudo awk '/NEWKEYS|rekeying|disconnect|Connection closed|Accepted password/{print}' "$RUNNER_TEMP/issue357-sshd.log"
+            sudo tail -n 40 "$RUNNER_TEMP/issue357-sshd.log"
           fi

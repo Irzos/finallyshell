@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"math/rand/v2"
@@ -85,8 +86,12 @@ func TestIssue357OpenSSH(t *testing.T) {
 	a, p, s := connectTestServer(t)
 	defer a.CloseAll()
 	p.until(t, "OpenSSH SFTP", func() bool { return s.sftp != nil && !s.files.loading })
-	want := seedIssue357Archive(t, s, 32<<20)
+	want, err := hex.DecodeString(os.Getenv("FINALLYSHELL_ISSUE357_SHA256"))
+	if err != nil || len(want) != sha256.Size {
+		t.Fatal("set FINALLYSHELL_ISSUE357_SHA256 to the hash of the archive in the remote home directory")
+	}
 	for i := 1; i <= 5; i++ {
+		t.Logf("starting download %d", i)
 		checkIssue357Download(t, a, p, s, want)
 		if s.status != statusConnected {
 			t.Fatalf("download %d: terminal %q", i, s.statusText())
