@@ -64,7 +64,7 @@ type Server struct {
 // connection it has. It refuses SFTP, as servers without it do.
 func Start(t testing.TB) *Server {
 	t.Helper()
-	return start(t, "", nil)
+	return start(t, "", nil, 0)
 }
 
 // StartSFTP starts a server as Start does, which also serves the local
@@ -72,16 +72,23 @@ func Start(t testing.TB) *Server {
 // working directory.
 func StartSFTP(t testing.TB, home string) *Server {
 	t.Helper()
-	return start(t, home, nil)
+	return start(t, home, nil, 0)
+}
+
+// StartSFTPRekeying starts a server as StartSFTP does, which exchanges
+// keys again after every rekey bytes, as OpenSSH's RekeyLimit does.
+func StartSFTPRekeying(t testing.TB, home string, rekey uint64) *Server {
+	t.Helper()
+	return start(t, home, nil, rekey)
 }
 
 // StartSFTPWithReplyHook calls beforeReply just before writing each SFTP reply.
 func StartSFTPWithReplyHook(t testing.TB, home string, beforeReply func()) *Server {
 	t.Helper()
-	return start(t, home, beforeReply)
+	return start(t, home, beforeReply, 0)
 }
 
-func start(t testing.TB, sftpDir string, beforeSFTPReply func()) *Server {
+func start(t testing.TB, sftpDir string, beforeSFTPReply func(), rekey uint64) *Server {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -113,6 +120,7 @@ func start(t testing.TB, sftpDir string, beforeSFTPReply func()) *Server {
 		return &ssh.Permissions{Extensions: map[string]string{"key": ssh.FingerprintSHA256(key)}}, nil
 	}
 	cfg.AddHostKey(signer)
+	cfg.RekeyThreshold = rekey
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
