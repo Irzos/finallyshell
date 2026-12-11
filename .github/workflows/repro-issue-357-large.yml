@@ -47,20 +47,29 @@ jobs:
           $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
           $cap | Format-Table Name, State
           if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
-          net user fsrepro 'Issue357-fixture!' /add
-          Start-Service sshd
+          net user fsrepro Issue357fixture /add /passwordchg:no /expires:never
+          net user fsrepro
+          Restart-Service sshd
           Get-Service sshd
           & 'C:\Windows\System32\OpenSSH\sshd.exe' -V 2>&1 | Out-String
       - name: Upload 2 GiB, then download it three times
         env:
-          FINALLYSHELL_TEST_SSH: "fsrepro:Issue357-fixture!@127.0.0.1:22"
+          FINALLYSHELL_TEST_SSH: "fsrepro:Issue357fixture@127.0.0.1:22"
           FINALLYSHELL_ISSUE357_SEED: "2147483648"
         run: go test -v -count=1 -timeout=35m ./internal/app -run '^TestIssue357LargeDownload$'
+      - name: OpenSSH events
+        if: failure()
+        shell: pwsh
+        run: Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 30 | Format-List TimeCreated, Message
 
   # The Linux client against Ubuntu 26.04's OpenSSH, configured as installed.
   openssh-ubuntu:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        link: [loopback, lan]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,6 +101,12 @@ jobs:
           LogLevel VERBOSE
           CONF
           sudo /usr/sbin/sshd -f "$RUNNER_TEMP/issue357-sshd.conf" -E "$RUNNER_TEMP/issue357-sshd.log"
+      - name: Make loopback behave like a gigabit LAN
+        if: matrix.link == 'lan'
+        run: |
+          sudo tc qdisc add dev lo root netem delay 0.3ms 0.1ms rate 1gbit limit 10000
+          tc qdisc show dev lo
+          ping -c 3 127.0.0.1
       - name: Download it three times
         env:
           FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
