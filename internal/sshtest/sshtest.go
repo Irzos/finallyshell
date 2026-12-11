@@ -35,7 +35,8 @@ type Server struct {
 	cfg *ssh.ServerConfig
 	// sftpDir is the SFTP subsystem's working directory, the user's home;
 	// "" turns the subsystem off.
-	sftpDir string
+	sftpDir         string
+	beforeSFTPReply func()
 
 	mu    sync.Mutex
 	conns map[*ssh.ServerConn]bool
@@ -63,7 +64,7 @@ type Server struct {
 // connection it has. It refuses SFTP, as servers without it do.
 func Start(t testing.TB) *Server {
 	t.Helper()
-	return start(t, "")
+	return start(t, "", nil)
 }
 
 // StartSFTP starts a server as Start does, which also serves the local
@@ -71,10 +72,16 @@ func Start(t testing.TB) *Server {
 // working directory.
 func StartSFTP(t testing.TB, home string) *Server {
 	t.Helper()
-	return start(t, home)
+	return start(t, home, nil)
 }
 
-func start(t testing.TB, sftpDir string) *Server {
+// StartSFTPWithReplyHook calls beforeReply just before writing each SFTP reply.
+func StartSFTPWithReplyHook(t testing.TB, home string, beforeReply func()) *Server {
+	t.Helper()
+	return start(t, home, beforeReply)
+}
+
+func start(t testing.TB, sftpDir string, beforeSFTPReply func()) *Server {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -84,7 +91,10 @@ func start(t testing.TB, sftpDir string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{sftpDir: sftpDir, conns: map[*ssh.ServerConn]bool{}, forwards: map[*ssh.ServerConn]map[string]net.Listener{}}
+	s := &Server{
+		sftpDir: sftpDir, beforeSFTPReply: beforeSFTPReply,
+		conns: map[*ssh.ServerConn]bool{}, forwards: map[*ssh.ServerConn]map[string]net.Listener{},
+	}
 	cfg := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 		if string(pw) != Password {
 			return nil, errors.New("wrong password")
@@ -386,12 +396,25 @@ func (s *Server) session(nc ssh.NewChannel, closed func()) {
 // serveSFTP serves the local file system on ch until the client is done.
 func (s *Server) serveSFTP(ch ssh.Channel) {
 	defer ch.Close()
+	if s.beforeSFTPReply != nil {
+		ch = sftpReplyChannel{Channel: ch, beforeReply: s.beforeSFTPReply}
+	}
 	srv, err := sftp.NewServer(ch, sftp.WithServerWorkingDirectory(s.sftpDir))
 	if err != nil {
 		return
 	}
 	srv.Serve()
 	srv.Close()
+}
+
+type sftpReplyChannel struct {
+	ssh.Channel
+	beforeReply func()
+}
+
+func (c sftpReplyChannel) Write(data []byte) (int, error) {
+	c.beforeReply()
+	return c.Channel.Write(data)
 }
 
 // directTCPIP connects to what the client asks for, as -L and -D need.
