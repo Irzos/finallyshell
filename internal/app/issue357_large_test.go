@@ -15,6 +15,9 @@ import (
 
 	"finallyshell/internal/config"
 	"finallyshell/internal/sshtest"
+
+	"github.com/egoist/mygo/ui"
+	"golang.org/x/crypto/ssh"
 )
 
 // TestIssue357LargeDownload downloads a large file again and again, as the
@@ -40,6 +43,15 @@ func TestIssue357LargeDownload(t *testing.T) {
 	if os.Getenv("FINALLYSHELL_TEST_SSH") != "" {
 		a, p, s = connectTestServer(t)
 		p.until(t, "SFTP", func() bool { return s.sftp != nil && !s.files.loading })
+		// The reporter reconnects to a known host. Do that before any
+		// large upload too, so a rekey cannot trigger issue 360.
+		a.reconnect(s)
+		p.until(t, "reconnect", func() bool {
+			return s.hostKeyQ != nil || s.status == statusFailed || s.status == statusConnected && s.sftp != nil && !s.files.loading
+		})
+		if s.status != statusConnected || s.hostKeyQ != nil {
+			t.Fatalf("reconnect: %s, %v, prompt=%t", s.statusText(), s.err, s.hostKeyQ != nil)
+		}
 		if seed, err := strconv.ParseInt(os.Getenv("FINALLYSHELL_ISSUE357_SEED"), 10, 64); err == nil && seed > 0 {
 			start := time.Now()
 			f, err := s.sftp.Create(path.Join(s.files.cwd, issue357Archive))
@@ -74,7 +86,13 @@ func TestIssue357LargeDownload(t *testing.T) {
 	defer a.CloseAll()
 	p.until(t, "SFTP", func() bool { return s.sftp != nil && !s.files.loading })
 
+	a.bottomTab = tabTransfers
+	p.tt = ui.NewTester(a.View, 1294, 754)
+	p.tt.Frame()
 	client := s.client
+	if meta, ok := client.Conn.(ssh.AlgorithmsConnMetadata); ok {
+		t.Logf("server=%s, download cipher=%s, keepalive=%v", client.ServerVersion(), meta.Algorithms().Read.Cipher, a.keepAlive())
+	}
 	ended := make(chan error, 1)
 	go func() { ended <- client.Wait() }()
 	connected := time.Now()
@@ -84,16 +102,41 @@ func TestIssue357LargeDownload(t *testing.T) {
 		start := time.Now()
 		a.download(s, []string{issue357Archive}, dst)
 		job := a.transfers.jobs[len(a.transfers.jobs)-1]
-		waitIssue357(t, p, 10*time.Minute, job.finished)
-		elapsed := time.Since(start)
-		if job.state != transferDone {
-			var why error
+		frame := time.NewTicker(time.Second / 60)
+		deadline := time.After(10 * time.Minute)
+		for !job.finished() {
 			select {
-			case why = <-ended:
-			case <-time.After(5 * time.Second):
+			case fn := <-p.posts:
+				fn()
+			case <-frame.C:
+				p.tt.Frame()
+			case <-deadline:
+				t.Fatalf("download %d stalled at %d bytes, session %q", i, job.done, s.statusText())
 			}
-			t.Fatalf("download %d failed after %s at %d of %d bytes: transfer %v, session %q, connection ended %s after login with %v",
-				i, elapsed.Round(time.Millisecond), job.done, job.total, job.err, s.statusText(), time.Since(connected).Round(time.Millisecond), why)
+			if s.hostKeyQ != nil {
+				t.Fatalf("unexpected host key prompt at %d bytes", job.done)
+			}
+		}
+		frame.Stop()
+		elapsed := time.Since(start)
+		if job.state != transferDone || s.status != statusConnected {
+			var why error
+			timeout := time.After(5 * time.Second)
+		drain:
+			for why == nil || s.status == statusConnected {
+				select {
+				case fn := <-p.posts:
+					fn()
+				case why = <-ended:
+				case <-timeout:
+					break drain
+				}
+			}
+			t.Fatalf("download %d failed after %s at %d of %d bytes: transfer %v, session %q, SSH Wait=%v, elapsed=%s",
+				i, elapsed.Round(time.Millisecond), job.done, job.total, job.err, s.statusText(), why, time.Since(connected).Round(time.Millisecond))
+		}
+		if !connectionAlive(client) {
+			t.Fatalf("SSH probe failed after download %d", i)
 		}
 		got := issue357FileHash(t, filepath.Join(dst, issue357Archive))
 		if !bytes.Equal(got, want) {
