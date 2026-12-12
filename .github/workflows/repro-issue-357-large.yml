@@ -29,53 +29,10 @@ jobs:
         env:
           FINALLYSHELL_ISSUE357_SIZE: "536870912"
         run: go test -v -count=1 -timeout=25m ./internal/app -run '^TestIssue357LargeDownload$'
-
-  # The Windows client against Windows' own OpenSSH server.
-  windows-openssh:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - run: go run ./tools/natives
-      - name: Start OpenSSH Server with a password user
-        shell: pwsh
-        run: |
-          $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*'
-          $cap | Format-Table Name, State
-          if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
-          $password = "Fs1!" + [guid]::NewGuid().ToString("N")
-          Write-Output "::add-mask::$password"
-          New-LocalUser fsrepro -Password (ConvertTo-SecureString $password -AsPlainText -Force)
-          Add-LocalGroupMember -Group Users -Member fsrepro
-          "FINALLYSHELL_TEST_SSH=fsrepro:${password}@127.0.0.1:22" >> $env:GITHUB_ENV
-          if (Get-LocalGroup -Name 'OpenSSH Users' -ErrorAction SilentlyContinue) {
-            Add-LocalGroupMember -Group 'OpenSSH Users' -Member fsrepro
-          }
-          @'
-          ListenAddress 127.0.0.1
-          PasswordAuthentication yes
-          AllowUsers fsrepro
-          Subsystem sftp sftp-server.exe
-          LogLevel VERBOSE
-          '@ | Set-Content "$env:ProgramData\ssh\sshd_config" -Encoding ascii
-          Restart-Service sshd
-          Get-Service sshd
-          & 'C:\Windows\System32\OpenSSH\sshd.exe' -V 2>&1 | Out-String
-      - name: Upload 2 GiB, then download it three times
+      - name: Compare active downloads with and without keepalive replies
         env:
-          FINALLYSHELL_ISSUE357_SEED: "2147483648"
-        run: go test -v -count=1 -timeout=35m ./internal/app -run '^TestIssue357LargeDownload$'
-      - name: OpenSSH events
-        if: failure()
-        shell: pwsh
-        run: |
-          Start-Sleep -Seconds 3
-          Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 15 | Format-List TimeCreated, Message
+          FINALLYSHELL_ISSUE357_KEEPALIVE: default
+        run: go test -v -count=1 -timeout=6m ./internal/app -run '^TestIssue357ActiveKeepAlive$'
 
   # Windows TCP and filesystem, with Ubuntu's sshd and sftp-server on WSL.
   windows-ubuntu:
@@ -97,11 +54,7 @@ jobs:
           if ((Get-FileHash ubuntu.tar.xz).Hash -ne 'f14ebc252fe9040dc92010ac27da1180cac10051019150552395e7041419d9d2') { throw "Ubuntu checksum mismatch" }
           7z x ubuntu.tar.xz
           wsl --import repro "$env:RUNNER_TEMP\repro2" ubuntu.tar --version 2
-          if ($LASTEXITCODE) {
-            wsl --import repro "$env:RUNNER_TEMP\repro1" ubuntu.tar --version 1
-            if ($LASTEXITCODE) { throw "WSL import failed" }
-            "WSL1=true" >> $env:GITHUB_ENV
-          }
+          if ($LASTEXITCODE) { throw "WSL2 import failed" }
           @'
           set -eu
           uname -a
@@ -110,7 +63,9 @@ jobs:
           echo 'fsrepro:issue357-fixture' | chpasswd
           mkdir -p /run/sshd
           ssh-keygen -A
-          head -c 1073741824 /dev/urandom > /home/fsrepro/order-sys-test.tar.gz
+          head -c 1073741824 /dev/urandom > /root/payload.bin
+          tar -C /root -czf /home/fsrepro/order-sys-test.tar.gz payload.bin
+          rm /root/payload.bin
           sha256sum /home/fsrepro/order-sys-test.tar.gz > /root/download.sha256
           # End of setup
           '@ -replace "`r", "" | wsl -d repro -u root -- bash -e
@@ -120,6 +75,7 @@ jobs:
       - name: Download from Ubuntu using the Windows client
         env:
           FINALLYSHELL_TEST_SSH: fsrepro:issue357-fixture@127.0.0.1:22357
+          FINALLYSHELL_ISSUE357_ROUNDS: "6"
         shell: pwsh
         run: |
           $log = "$env:RUNNER_TEMP\sshd.log"
@@ -127,19 +83,7 @@ jobs:
           try {
             Start-Sleep -Seconds 3
             if ($sshd.HasExited) { throw "sshd exited" }
-            $opts = @()
-            if ($env:WSL1) {
-              # WSL1's ttyname fails for the PTY allocated by sshd. Keep the shell
-              # channel, but skip the PTY request for this test binary only.
-              Write-Output "WSL1: opening shell without a PTY"
-              $src = (Resolve-Path internal/sshx/sshx.go).Path
-              $dst = "$env:RUNNER_TEMP\sshx.go"
-              $overlay = "$env:RUNNER_TEMP\overlay.json"
-              (Get-Content $src -Raw) -replace '(?s)modes := ssh.TerminalModes.*?sess.Setenv', 'sess.Setenv' | Set-Content $dst
-              @{Replace = @{$src = $dst}} | ConvertTo-Json | Set-Content $overlay
-              $opts = @("-overlay=$overlay")
-            }
-            go test @opts -v -count=1 -timeout=20m ./internal/app -run '^TestIssue357LargeDownload$'
+            go test -v -count=1 -timeout=20m ./internal/app -run '^TestIssue357LargeDownload$'
             if ($LASTEXITCODE) { throw "Windows download failed" }
           } finally {
             Get-Content $log -Tail 50
