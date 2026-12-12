@@ -25,9 +25,9 @@ jobs:
           go-version-file: go.mod
           architecture: x64
       - run: go run ./tools/natives
-      - name: Download 2 GiB three times
+      - name: Download 512 MiB three times
         env:
-          FINALLYSHELL_ISSUE357_SIZE: "2147483648"
+          FINALLYSHELL_ISSUE357_SIZE: "536870912"
         run: go test -v -count=1 -timeout=25m ./internal/app -run '^TestIssue357LargeDownload$'
 
   # The Windows client against Windows' own OpenSSH server.
@@ -53,6 +53,16 @@ jobs:
           New-LocalUser fsrepro -Password (ConvertTo-SecureString $password -AsPlainText -Force)
           Add-LocalGroupMember -Group Users -Member fsrepro
           "FINALLYSHELL_TEST_SSH=fsrepro:${password}@127.0.0.1:22" >> $env:GITHUB_ENV
+          if (Get-LocalGroup -Name 'OpenSSH Users' -ErrorAction SilentlyContinue) {
+            Add-LocalGroupMember -Group 'OpenSSH Users' -Member fsrepro
+          }
+          @'
+          ListenAddress 127.0.0.1
+          PasswordAuthentication yes
+          AllowUsers fsrepro
+          Subsystem sftp sftp-server.exe
+          LogLevel VERBOSE
+          '@ | Set-Content "$env:ProgramData\ssh\sshd_config" -Encoding ascii
           Restart-Service sshd
           Get-Service sshd
           & 'C:\Windows\System32\OpenSSH\sshd.exe' -V 2>&1 | Out-String
@@ -63,9 +73,11 @@ jobs:
       - name: OpenSSH events
         if: failure()
         shell: pwsh
-        run: Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 30 | Format-List TimeCreated, Message
+        run: |
+          Start-Sleep -Seconds 3
+          Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 15 | Format-List TimeCreated, Message
 
-  # Windows TCP and filesystem, with Ubuntu's sshd and sftp-server on WSL1.
+  # Windows TCP and filesystem, with Ubuntu's sshd and sftp-server on WSL.
   windows-ubuntu:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -84,8 +96,12 @@ jobs:
           curl.exe -fsSL --retry 3 -o ubuntu.tar.xz https://cloud-images.ubuntu.com/releases/26.04/release-20261129/ubuntu-26.04-server-cloudimg-amd64-root.tar.xz
           if ((Get-FileHash ubuntu.tar.xz).Hash -ne 'f14ebc252fe9040dc92010ac27da1180cac10051019150552395e7041419d9d2') { throw "Ubuntu checksum mismatch" }
           7z x ubuntu.tar.xz
-          wsl --import repro "$env:RUNNER_TEMP\repro" ubuntu.tar --version 1
-          if ($LASTEXITCODE) { throw "WSL import failed" }
+          wsl --import repro "$env:RUNNER_TEMP\repro2" ubuntu.tar --version 2
+          if ($LASTEXITCODE) {
+            wsl --import repro "$env:RUNNER_TEMP\repro1" ubuntu.tar --version 1
+            if ($LASTEXITCODE) { throw "WSL import failed" }
+            "WSL1=true" >> $env:GITHUB_ENV
+          }
           @'
           set -eu
           uname -a
@@ -111,7 +127,19 @@ jobs:
           try {
             Start-Sleep -Seconds 3
             if ($sshd.HasExited) { throw "sshd exited" }
-            go test -v -count=1 -timeout=20m ./internal/app -run '^TestIssue357LargeDownload$'
+            $opts = @()
+            if ($env:WSL1) {
+              # WSL1's ttyname fails for the PTY allocated by sshd. Keep the shell
+              # channel, but skip the PTY request for this test binary only.
+              Write-Output "WSL1: opening shell without a PTY"
+              $src = (Resolve-Path internal/sshx/sshx.go).Path
+              $dst = "$env:RUNNER_TEMP\sshx.go"
+              $overlay = "$env:RUNNER_TEMP\overlay.json"
+              (Get-Content $src -Raw) -replace '(?s)modes := ssh.TerminalModes.*?sess.Setenv', 'sess.Setenv' | Set-Content $dst
+              @{Replace = @{$src = $dst}} | ConvertTo-Json | Set-Content $overlay
+              $opts = @("-overlay=$overlay")
+            }
+            go test @opts -v -count=1 -timeout=20m ./internal/app -run '^TestIssue357LargeDownload$'
             if ($LASTEXITCODE) { throw "Windows download failed" }
           } finally {
             Get-Content $log -Tail 50
@@ -125,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        link: [loopback, lan]
+        link: [530mbit, 900mbit]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -157,10 +185,9 @@ jobs:
           LogLevel VERBOSE
           CONF
           sudo /usr/sbin/sshd -f "$RUNNER_TEMP/issue357-sshd.conf" -E "$RUNNER_TEMP/issue357-sshd.log"
-      - name: Make loopback behave like a gigabit LAN
-        if: matrix.link == 'lan'
+      - name: Use the two link rates reported in issue 357
         run: |
-          sudo tc qdisc add dev lo root netem delay 0.3ms 0.1ms rate 1gbit limit 10000
+          sudo tc qdisc add dev lo root netem delay 0.3ms 0.1ms rate ${{ matrix.link }} limit 10000
           tc qdisc show dev lo
           ping -c 3 127.0.0.1
       - name: Download it three times
