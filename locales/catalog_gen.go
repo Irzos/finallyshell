@@ -34,14 +34,54 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
-// AppTitle says "Finallyshell"
+// AppTitle says "Finallyshell 357 Diagnostics"
 // in the language the app shows.
 func AppTitle() string { return In(i18n.Locale()).AppTitle() }
 
-// AppTitle says "Finallyshell"
+// AppTitle says "Finallyshell 357 Diagnostics"
 // in the language of msgs.
 func (msgs Messages) AppTitle() string {
 	return Catalog.Format(msgs.locale, "appTitle", nil)
+}
+
+// DiagCopy says "Copy diagnostics"
+// in the language the app shows.
+func DiagCopy() string { return In(i18n.Locale()).DiagCopy() }
+
+// DiagCopy says "Copy diagnostics"
+// in the language of msgs.
+func (msgs Messages) DiagCopy() string {
+	return Catalog.Format(msgs.locale, "diagCopy", nil)
+}
+
+// DiagDownloadLimit says "Limit new downloads to 10 MB/s"
+// in the language the app shows.
+func DiagDownloadLimit() string { return In(i18n.Locale()).DiagDownloadLimit() }
+
+// DiagDownloadLimit says "Limit new downloads to 10 MB/s"
+// in the language of msgs.
+func (msgs Messages) DiagDownloadLimit() string {
+	return Catalog.Format(msgs.locale, "diagDownloadLimit", nil)
+}
+
+// DiagRevealLog says "Show log"
+// in the language the app shows.
+func DiagRevealLog() string { return In(i18n.Locale()).DiagRevealLog() }
+
+// DiagRevealLog says "Show log"
+// in the language of msgs.
+func (msgs Messages) DiagRevealLog() string {
+	return Catalog.Format(msgs.locale, "diagRevealLog", nil)
+}
+
+// DiagLogFailed says "Log unavailable"
+// in the language the app shows.
+func DiagLogFailed() string { return In(i18n.Locale()).DiagLogFailed() }
+
+// DiagLogFailed says "Log unavailable"
+// in the language of msgs.
+func (msgs Messages) DiagLogFailed() string {
+	return Catalog.Format(msgs.locale, "diagLogFailed", nil)
 }
 
 // NotConnected says "Not connected"

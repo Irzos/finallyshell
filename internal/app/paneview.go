@@ -188,6 +188,7 @@ func (a *App) paneExited(s *Session, p *pane) {
 
 // connectionLost marks s lost: its connection dropped.
 func (a *App) connectionLost(s *Session) {
+	s.trace.Event("terminal.lost", "")
 	s.status, s.err = statusClosed, errConnectionLost
 	s.stopTunnels()
 }

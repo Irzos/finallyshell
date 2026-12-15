@@ -1,6 +1,10 @@
 {
   "@@locale": "zh-Hans",
-  "appTitle": "Finallyshell",
+  "appTitle": "Finallyshell 357 诊断版",
+  "diagCopy": "复制诊断",
+  "diagDownloadLimit": "新下载限速 10 MB/s",
+  "diagRevealLog": "定位日志",
+  "diagLogFailed": "日志写入失败",
   "notConnected": "未连接",
   "copy": "复制",
   "readingServerInfo": "正在读取服务器信息…",

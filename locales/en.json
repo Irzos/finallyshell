@@ -1,6 +1,10 @@
 {
   "@@locale": "en",
-  "appTitle": "Finallyshell",
+  "appTitle": "Finallyshell 357 Diagnostics",
+  "diagCopy": "Copy diagnostics",
+  "diagDownloadLimit": "Limit new downloads to 10 MB/s",
+  "diagRevealLog": "Show log",
+  "diagLogFailed": "Log unavailable",
   "notConnected": "Not connected",
   "copy": "Copy",
   "readingServerInfo": "Reading server info…",

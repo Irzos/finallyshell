@@ -6,12 +6,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// secrets is the system's credential store for the hosts' passwords. Its
-// service is the app's name, not its identifier, which MyGo would take:
-// `mygo dev` (whose identifier ends in ".dev"), `go run` and the
-// installed app share the secrets, as they share hosts.json, whose host
-// IDs the keys hold.
-var secrets = mygo.Secrets.Service("finallyshell")
+// Keep credentials in the same isolated namespace as the diagnostic profile.
+var secrets = mygo.Secrets.Service("finallyshell-357")
 
 // SecretGet and the others block while the system asks the user; the app
 // calls them on a goroutine, where MyGo calls the store directly.

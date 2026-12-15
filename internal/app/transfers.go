@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"finallyshell/internal/diag357"
 	"finallyshell/internal/icons"
 	"finallyshell/internal/remotefs"
 	"finallyshell/internal/widgets"
@@ -42,13 +43,16 @@ const maxRunning = 3
 
 // transferJob copies one file or directory, src into dstDir.
 type transferJob struct {
-	id     int64
-	sess   *Session
-	sftp   *sftp.Client
-	dir    direction
-	src    string // a local path to upload, or a remote one to download
-	dstDir string // the remote or local directory it goes into
-	local  string // the local copy of a finished download
+	trace         *diag357.Connection
+	failureReport *diag357.Download
+	limit         bool
+	id            int64
+	sess          *Session
+	sftp          *sftp.Client
+	dir           direction
+	src           string // a local path to upload, or a remote one to download
+	dstDir        string // the remote or local directory it goes into
+	local         string // the local copy of a finished download
 
 	// archive packs srcs, all in one folder, with tar on the server,
 	// over an exec channel of ssh (archive.go); src is the first.
@@ -86,10 +90,11 @@ func (t *transferJob) name() string {
 func (t *transferJob) finished() bool { return t.state >= transferDone }
 
 type transferQueue struct {
-	jobs    []*transferJob
-	running int
-	nextID  int64
-	list    ui.ListState
+	limitNew bool
+	jobs     []*transferJob
+	running  int
+	nextID   int64
+	list     ui.ListState
 
 	popover downloadsPopover // the file panel's Downloads popover (downloads.go)
 	shown   taskbarState     // what the app's icon shows of them
@@ -276,10 +281,20 @@ func (a *App) pickAndDownloadFrom(s *Session, from string, names []string, archi
 func (a *App) enqueue(t *transferJob) {
 	q := &a.transfers
 	q.nextID++
+	q.captureDiagnostic(t)
 	t.id, t.total = q.nextID, -1
 	q.jobs = append(q.jobs, t)
 	a.pump()
 	a.showTransfers()
+}
+
+// Snapshot the current connection and pacing setting when queued.
+// Retrying after a reconnect must use the new connection's trace.
+func (q *transferQueue) captureDiagnostic(t *transferJob) {
+	if t.sess != nil && t.dir == download && !t.archive && t.copyID == 0 {
+		t.trace = t.sess.trace
+		t.limit = q.limitNew
+	}
 }
 
 // pump starts waiting transfers while fewer than maxRunning run.
@@ -330,10 +345,23 @@ func (a *App) run(t *transferJob) {
 		var skipped remotefs.SkippedLinks
 		var paths []string
 		var err error
+		// Save the completed record with this job. A later login may
+		// already have replaced its session's connection.
+		d := t.trace.Begin(t.id, t.limit)
+		emit := report
+		if d != nil {
+			emit = func(done int64, file string) {
+				d.Progress(ctx, done)
+				report(done, file)
+			}
+		}
 		if t.copyID != 0 {
 			paths, err = a.stageClipboardCopy(ctx, t, report)
 		} else {
-			local, skipped, err = a.transfer(ctx, t, report)
+			local, skipped, err = a.transfer(ctx, t, emit)
+		}
+		if d != nil {
+			d.Finish(err)
 		}
 		if usesClipboard {
 			q.clipboardIO.Done()
@@ -346,6 +374,7 @@ func (a *App) run(t *transferJob) {
 			cancel()
 			q.running--
 			t.current = ""
+			t.failureReport = nil
 			if t.total < 0 { // an archive done before it was measured
 				t.total = t.done
 			}
@@ -356,6 +385,7 @@ func (a *App) run(t *transferJob) {
 				t.state = transferCanceled
 			default:
 				t.state, t.err = transferFailed, err
+				t.failureReport = d
 			}
 			if t.dir == upload {
 				a.refreshIfShowing(t.sess, t.dstDir)
@@ -449,6 +479,15 @@ func (a *App) transferPanel(c *ui.Context) {
 	q := &a.transfers
 	ui.Column(c).Grow(1).Children(func() {
 		ui.Row(c).Padding(4, 8).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(colors.line).Children(func() {
+			if log := a.Diagnostics; log != nil {
+				ui.Checkbox(c, &q.limitNew, locales.DiagDownloadLimit())
+				if ui.Button(c, locales.DiagRevealLog()).Clicked() {
+					a.plat.ShowInFolder(log.Path())
+				}
+				if log.Failed() {
+					ui.Text(c, locales.DiagLogFailed()).TextColor(theme.Danger)
+				}
+			}
 			ui.Spacer(c)
 			if ui.Button(c, locales.ClearFinished()).Disabled(len(q.jobs) == a.transfers.active()).Clicked() {
 				a.clearFinished()
@@ -478,6 +517,9 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 		}
 		if t.archive {
 			dirLabel = t.archiveLabel()
+		}
+		if t.trace != nil && t.limit {
+			dirLabel += " · 10 MB/s"
 		}
 		detail := dirLabel + " → " + dest
 		if t.copyID != 0 {
@@ -521,6 +563,9 @@ func (a *App) transferRow(c *ui.Context, t *transferJob) {
 				a.cancelTransfer(t)
 			}
 		case t.state == transferFailed || t.state == transferCanceled:
+			if t.state == transferFailed && t.failureReport != nil && smallButton(c, locales.DiagCopy()).Clicked() {
+				c.WriteClipboard(t.failureReport.Report())
+			}
 			if a.canRetryOverSFTP(t) && smallButton(c, locales.RetryOverSftp()).Clicked() {
 				a.retryOverSFTP(t)
 			}

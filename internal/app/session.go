@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"finallyshell/internal/config"
+	"finallyshell/internal/diag357"
 	"finallyshell/internal/monitor"
 	"finallyshell/internal/remotefs"
 	"finallyshell/internal/sshx"
@@ -38,6 +39,7 @@ var nextSessionID atomic.Int64
 // start page (see start.go). A local terminal has none either: it runs a
 // program on this computer (local.go).
 type Session struct {
+	trace  *diag357.Connection
 	ID     int64
 	Host   *config.Host // nil for a new tab and a local terminal
 	local  bool         // a local terminal (local.go)
@@ -137,6 +139,8 @@ func (a *App) connect(s *Session, secret string) {
 	// open. One that dies is closed, which ends the shells, so the
 	// session shows "Connection lost" (paneExited).
 	opts.KeepAlive = a.keepAlive()
+	trace := a.Diagnostics.Connection()
+	opts.Trace = trace
 	// The keys of the key manager the hosts on the way log in with, read
 	// from the credential store as the goroutine starts (sshkeys.go).
 	loadKeys, err := a.keyLoader(s.Host)
@@ -230,6 +234,7 @@ func (a *App) connect(s *Session, secret string) {
 				return
 			}
 			s.client, s.ip = client, ip
+			s.trace = trace
 			for i, p := range panes {
 				switch {
 				case terms[i] == nil:
@@ -291,6 +296,9 @@ func (a *App) connect(s *Session, secret string) {
 				}
 			})
 			return
+		}
+		if trace != nil {
+			go func() { trace.Result("sftp.Wait", sc.Wait()) }()
 		}
 		home, _ := sc.Getwd()
 		home = path.Join("/", home)
@@ -433,6 +441,9 @@ func (s *Session) disconnect() { s.stopConnection(false) }
 // stopConnection can retain the ended SSH display for a reconnect attempt.
 // Local programs and permanent closes always dispose their terminals.
 func (s *Session) stopConnection(keepDisplay bool) {
+	if s.client != nil {
+		s.trace.Event("session.stop", "")
+	}
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil

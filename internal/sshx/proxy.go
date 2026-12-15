@@ -106,7 +106,18 @@ func dialRoute(h *config.Host, opts Options, cfg *ssh.ClientConfig) (*ssh.Client
 	addr := net.JoinHostPort(h.Addr, strconv.Itoa(h.PortOr22()))
 	p := config.ProxyOf(h)
 	if p == nil {
-		return ssh.Dial("tcp", addr, cfg)
+		if opts.Trace == nil {
+			return ssh.Dial("tcp", addr, cfg)
+		}
+		raw, err := net.DialTimeout("tcp", addr, cfg.Timeout)
+		if err != nil {
+			return nil, err
+		}
+		c, ch, r, err := ssh.NewClientConn(opts.Trace.Wrap(raw), addr, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return ssh.NewClient(c, ch, r), nil
 	}
 	var conn net.Conn
 	var err error

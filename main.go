@@ -12,6 +12,7 @@ import (
 
 	"finallyshell/internal/app"
 	"finallyshell/internal/config"
+	"finallyshell/internal/diag357"
 	"finallyshell/locales"
 
 	"github.com/egoist/mygo"
@@ -412,6 +413,23 @@ func mainWindowOptions(workArea mygo.Rectangle) mygo.WindowOptions {
 	return opts
 }
 
+// Keep the test run and its settings separate from the installed app.
+// Only the initial profile starts with the keepalive timer off.
+func openDiagnostic(root string) (*diag357.Log, error) {
+	dir := filepath.Join(root, "finallyshell-357")
+	if err := os.Setenv("FINALLYSHELL_DIR", dir); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); os.IsNotExist(err) {
+		if err := config.SaveSettings(config.Settings{KeepAliveSeconds: config.KeepAliveOff}); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	return diag357.Open(filepath.Join(dir, "logs"))
+}
+
 func main() {
 	// One instance at a time: launching the app again brings the running
 	// one's window back, from the tray too (raise), and two instances never
@@ -421,6 +439,15 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	trace, err := openDiagnostic(root)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer trace.Close()
 	app.CleanClipboardCopies()
 	settings := config.LoadSettings()
 	if lang := settings.Language; lang != "" {
@@ -429,13 +456,13 @@ func main() {
 	// Light, dark or the system's, native title bars included, from the
 	// first frame.
 	mygo.Theme.SetSource(themeSource(settings.Appearance))
-	useUpdater() // updates.go
 	mygo.App.WhenReady(func() {
 		if runtime.GOOS == "darwin" {
 			setAppMenu() // once the app knows its language
 		}
 		plat := &platform{windows: map[app.WindowKind]*childWindow{}}
 		a := app.New(plat)
+		a.Diagnostics = trace
 		a.NewTab() // it starts on the start page
 		var workArea mygo.Rectangle
 		if runtime.GOOS == "windows" {
@@ -482,7 +509,6 @@ func main() {
 				setAppMenu() // its Check for Updates… in the new language
 			}
 		})
-		plat.watchUpdates()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

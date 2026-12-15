@@ -1,0 +1,91 @@
+name: Verify issue 357 Windows diagnostics
+
+on:
+  push:
+    branches: [chore/issue-357-diagnostics]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'Irzos/finallyshell'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check event ordering, redaction, transfer failure and reconnect
+        run: |
+          go run ./tools/natives
+          go test -race -count=2 -run '^Test(Diagnostic357|Pacing|PrivateLog|CopyContainsOnlyThisAttempt|Reasons357)' ./internal/diag357 ./internal/app .
+      - name: Build the isolated diagnostic package
+        run: python3 tools/issue357/build.py "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/package/Finallyshell-357.2-Windows-x64.zip
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/package
+      - name: Verify the actual portable app and its isolated settings
+        shell: pwsh
+        run: |
+          $base = "$env:RUNNER_TEMP\package"
+          $zip = Get-ChildItem "$base" -Recurse -Filter '*.zip' | Select-Object -First 1
+          if ($zip) {
+            Get-FileHash $zip.FullName
+            Expand-Archive $zip.FullName "$base\portable"
+          }
+          $app = Get-ChildItem "$base" -Recurse -Filter 'Finallyshell357.exe' | Select-Object -First 1
+          if (-not $app) { throw 'Missing portable executable' }
+          $env:APPDATA = "$base\profile"
+          New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+          $p = Start-Process -FilePath $app.FullName -WorkingDirectory $app.Directory.FullName -PassThru
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { throw 'Window closed too soon' }
+              if ($p.MainWindowTitle -match '357') { break }
+            }
+            if ($p.MainWindowTitle -notmatch '357') { throw "Missing native window" }
+            Write-Output $p.MainWindowTitle
+            $dir = "$env:APPDATA\finallyshell-357"
+            $config = Get-Content "$dir\settings.json" -Raw | ConvertFrom-Json
+            if ($config.keepAliveSeconds -ne -1) { throw 'Scheduled keepalive should be off' }
+            $log = Get-ChildItem "$dir\logs\357-*.log" | Select-Object -First 1
+            if (-not $log) { throw 'Missing log' }
+            Get-Content $log.FullName -First 1
+            if (Test-Path "$env:APPDATA\finallyshell\hosts.json") { throw 'Production profile was touched' }
+          } finally {
+            if (-not $p.HasExited) {
+              $p.CloseMainWindow() | Out-Null
+              if (-not $p.WaitForExit(8000)) { $p.Kill() }
+            }
+          }
+      - name: Check 500 MiB at full speed, limited and full speed, then copy a failure report
+        shell: pwsh
+        env:
+          CHECK_357_FULL: 'yes'
+        run: |
+          go run ./tools/natives
+          if ($LASTEXITCODE) { throw 'terminal library unavailable' }
+          go test -v -count=1 -timeout=6m -run '^Test(Diagnostic357|Pacing|PrivateLog|CopyContainsOnlyThisAttempt|Reasons357)' ./internal/diag357 ./internal/app .

@@ -11,6 +11,7 @@ import (
 
 	"finallyshell/internal/cloudsync"
 	"finallyshell/internal/config"
+	"finallyshell/internal/diag357"
 	"finallyshell/internal/importer"
 	"finallyshell/internal/widgets"
 	"finallyshell/locales"
@@ -213,6 +214,7 @@ type mainWin struct {
 
 // App is the state of the window.
 type App struct {
+	Diagnostics *diag357.Log
 	// The main window in use, and all of them, the first one first
 	// (mainwin.go).
 	*mainWin

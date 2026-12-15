@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"finallyshell/internal/config"
+	"finallyshell/internal/diag357"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -60,6 +61,7 @@ type HostKeyQuestion struct {
 
 // Options is what Dial needs besides the host.
 type Options struct {
+	Trace      *diag357.Connection
 	Password   string
 	Passphrase string
 	// Key is the private key of a host that logs in with one of the key
@@ -219,7 +221,28 @@ func Dial(h *config.Host, opts Options) (*ssh.Client, error) {
 	// Timeout is the TCP connection's: logging in has none, as an agent
 	// may wait for the user to approve each signature.
 	cfg := &ssh.ClientConfig{User: h.User, Auth: auth, HostKeyCallback: hk, Timeout: 15 * time.Second}
+	if t := opts.Trace; t != nil {
+		t.Event("connect", fmt.Sprintf("keepalive=%s monitor=%t direct=%t", opts.KeepAlive.Interval, h.MonitorEnabled(), config.ProxyOf(h) == nil))
+		cfg.HostKeyCallback = func(host string, remote net.Addr, key ssh.PublicKey) error {
+			t.Event("hostkey.check", "")
+			err := hk(host, remote, key)
+			t.Result("hostkey.result", err)
+			return err
+		}
+	}
 	client, err := dialRoute(h, opts, cfg)
+	if t := opts.Trace; t != nil {
+		if err != nil {
+			t.Result("connect.failed", err)
+		} else {
+			detail := ""
+			if m, ok := client.Conn.(ssh.AlgorithmsConnMetadata); ok {
+				detail = fmt.Sprintf("cipher=%s", m.Algorithms().Read.Cipher)
+			}
+			t.Event("authenticated", detail)
+			go func() { t.Result("ssh.Wait", client.Wait()) }()
+		}
+	}
 	if agentLogin != nil {
 		err = agentLogin.refused(err)
 	}
