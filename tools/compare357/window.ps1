@@ -14,6 +14,11 @@ public static class FixtureUI {
         UIntPtr result;
         if(SendMessageTimeout(handle,msg,(UIntPtr)wp,lp,2,5000,out result)==IntPtr.Zero) throw new Exception("Unresponsive test window");
     }
+    public static void FillFixturePrompt(IntPtr top, string text) {
+        var surface=FindWindowEx(top,IntPtr.Zero,"MyGoSurface",null);
+        if (surface==IntPtr.Zero) throw new Exception("Missing application surface");
+        foreach (var ch in text) Message(surface,0x102,ch,(IntPtr)1);
+    }
     public static void Click(IntPtr top, int x,int y) {
         var surface=FindWindowEx(top,IntPtr.Zero,"MyGoSurface",null);
         var pt=new Point{X=x,Y=y};
@@ -53,7 +58,8 @@ function Invoke-WindowTrial {
     $env:FINALLYSHELL_DIR = "$env:APPDATA\finallyshell-357"
     $cfg = $env:FINALLYSHELL_DIR
     New-Item -Path $cfg -ItemType Directory | Out-Null
-    @{'version'=2;folders=@();hosts=@(@{id='fixture';name='Fixture357';addr=$guestIP;port=22;user='fsrepro';auth='key';keyPath=$key;noRememberPassword=$true})} | ConvertTo-Json -Depth 6 | Set-Content -Encoding ascii -Path "$cfg\hosts.json"
+    $login = if ($Name -eq 'Timing') { 'password' } else { 'key' }
+    @{'version'=2;folders=@();hosts=@(@{id='fixture';name='Fixture357';addr=$guestIP;port=22;user='fsrepro';auth=$login;keyPath=$key;noRememberPassword=$true})} | ConvertTo-Json -Depth 6 | Set-Content -Encoding ascii -Path "$cfg\hosts.json"
     @{language='en';keepAliveSeconds=-1;downloadDir=$dest;noConfirmClose=$true} | ConvertTo-Json | Set-Content -Encoding ascii -Path "$cfg\settings.json"
     Set-Content -Encoding ascii -Path "$cfg\known_hosts" -Value $known
     $program = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
@@ -68,18 +74,45 @@ function Invoke-WindowTrial {
         $root = [Windows.Automation.AutomationElement]::FromHandle($program.MainWindowHandle)
         Start-Sleep -Milliseconds 700
         Select-TestElement 'Fixture357'
+        if ($login -eq 'password') {
+            $null = Find-TestElement 'Connect'
+            Start-Sleep -Milliseconds 300
+            [FixtureUI]::FillFixturePrompt($program.MainWindowHandle,$pw)
+            Start-Sleep -Milliseconds 300
+            Select-TestElement 'Connect'
+        }
         $null = Find-TestElement 'test357.tar.gz' 100
         Start-Sleep -Milliseconds 300
         Select-TestElement 'test357.tar.gz'
         Start-Sleep -Milliseconds 300
         for ($i=1; $i -le $Rounds; $i++) {
+            if ($Name -eq 'Timing') {
+                $rate = if ($i -eq 2) { "100mbit" } else { "950mbit" }
+                Write-Host "Round $i guest egress $rate"
+                wsl -d guest357 -u root -- tc qdisc replace dev eth0 root netem delay 1ms rate $rate limit 8000
+                if ($LASTEXITCODE) { throw "Cannot set test rate" }
+            }
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             Select-TestElement 'Download'
             $seen = $false
-            while ($watch.Elapsed.TotalSeconds -lt 40) {
+            $paused = $false
+            while ($watch.Elapsed.TotalSeconds -lt 85) {
                 $item = Get-Item -LiteralPath $file -ErrorAction SilentlyContinue
                 if ($item) {
                     $seen = $true
+                    if ($Name -eq 'Timing' -and $i -eq 4 -and -not $paused -and $item.Length -gt 32MB -and $item.Length -lt $size) {
+                        $paused = $true
+                        Write-Host "SYNTHETIC 20s SFTP-only pause, written before request=$($item.Length)"
+                        $hold = Start-Process wsl.exe -ArgumentList '-d guest357 -u root -- bash /root/pause-sftp' -PassThru -RedirectStandardOutput "$base\pause.log"
+                        Start-Sleep -Seconds 4
+                        $a = (Get-Item -LiteralPath $file).Length
+                        Start-Sleep -Seconds 12
+                        $b = (Get-Item -LiteralPath $file).Length
+                        Write-Host "At 4s and 16s, file length=$a,$b"
+                        if (!$hold.WaitForExit(12000) -or $hold.ExitCode -ne 0 -or $a -ne $b) { throw 'No verified pause' }
+                        Get-Content "$base\pause.log"
+                        if (Find-TestElement 'Reconnect' 1) { throw 'Terminal was lost during the pause' }
+                    }
                     if ($item.Length -eq $size) { break }
                 } elseif ($seen) { throw 'The partial download disappeared' }
                 if ($program.HasExited) { throw 'Test client exited during download' }
@@ -87,6 +120,7 @@ function Invoke-WindowTrial {
             }
             $watch.Stop()
             if (!$seen) { throw 'File creation was not observed' }
+            if ($Name -eq 'Timing' -and $i -eq 4 -and !$paused) { throw 'No pause was attempted' }
             Start-Sleep -Milliseconds 250
             Confirm-FixtureFile $Name $i $watch.Elapsed.TotalSeconds
             if (Find-TestElement 'Reconnect' 1) { throw 'Terminal disconnected' }

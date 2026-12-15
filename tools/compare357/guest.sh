@@ -15,6 +15,19 @@ pids=$(pgrep -u fsrepro -x sshd-session)
 test "$(echo "$pids" | wc -l)" = 1
 kill -TERM "$pids"
 SCRIPT
+cat >/root/pause-sftp <<'SCRIPT'
+set -eu
+# Only this fixture user's SFTP process is paused. Keep the shell and sshd alive.
+pid=$(pgrep -u fsrepro -x sftp-server)
+test "$(echo "$pid" | wc -l)" = 1
+trap 'kill -CONT "$pid" 2>/dev/null || true' EXIT
+kill -STOP "$pid"
+echo "Paused at $(date -u +%FT%T.%NZ)"
+sleep 20
+kill -CONT "$pid"
+echo "Resumed at $(date -u +%FT%T.%NZ)"
+trap - EXIT
+SCRIPT
 tc qdisc replace dev "$(cat /root/dev)" root netem delay 1ms 0.2ms rate 950mbit limit 8000
 tc qdisc show dev "$(cat /root/dev)"
 exit 0

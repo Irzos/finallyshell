@@ -84,11 +84,12 @@ try {
     if ($daemon.HasExited) { throw 'Guest SSH failed to start' }
     Write-Host "Same guest, bytes=$size SHA256=$expected"
     ssh.exe -V
-    foreach ($trial in @('Official','scp','scp-aes','WinSCP','Diagnostic')) {
+    foreach ($trial in @('Timing','scp','scp-aes','WinSCP','Diagnostic')) {
         Write-Host "=== $trial"
         try {
             if (Test-Path -LiteralPath $file) { Move-Item -LiteralPath $file -Destination "$dest\before-$trial.partial" }
             switch ($trial) {
+                'Timing' { Invoke-WindowTrial 'Timing' "$base\release\Finallyshell.exe" 5 }
                 'Official' { Invoke-WindowTrial 'Official' "$base\release\Finallyshell.exe" 5 }
                 'scp' { Invoke-ScpTrial '' }
                 'scp-aes' { Invoke-ScpTrial 'aes128-gcm@openssh.com' }
@@ -101,6 +102,8 @@ try {
         }
     }
 } finally {
+    Write-Host "Monitoring channel count on guest"
+    (Get-Content $log | Select-String 'Starting session: command').Count
     Get-Content $log | Select-String 'kex: server->client cipher:|rekey out after|Accepted |Connection closed by|Disconnected from |Connection reset|Broken pipe|fatal:'
     wsl -d guest357 -u root -- tc -s qdisc show dev eth0
     wsl --terminate guest357
