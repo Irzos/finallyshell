@@ -3,6 +3,7 @@
 package diag357
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ import (
 	"github.com/pkg/sftp"
 )
 
-const version = "0.6.0-diag.357.2"
+const version = "0.6.0-diag.357.3"
 
 func header() string {
 	return fmt.Sprintf("finallyshell=%s go=%s os=%s arch=%s", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
@@ -52,11 +53,19 @@ func Open(dir string) (*Log, error) {
 }
 
 func (l *Log) Path() string { return l.f.Name() }
+
 func (l *Log) Close() error { return l.f.Close() }
+
 func (l *Log) Failed() bool { return l.failed.Load() }
 
+type observation struct {
+	seq          uint64
+	when         time.Time
+	rx, tx, idle int64
+}
+
 type record struct {
-	when time.Time
+	seq  uint64
 	line string
 }
 
@@ -66,6 +75,7 @@ type Connection struct {
 	rx, tx atomic.Int64
 	lastRx atomic.Int64
 	mu     sync.Mutex
+	seq    uint64
 	events []record
 }
 
@@ -76,17 +86,25 @@ func (l *Log) Connection() *Connection {
 	return &Connection{log: l, id: l.next.Add(1)}
 }
 
-// Events from different goroutines may reach the file in a different order.
-// Time is monotonic and measured from the program start.
-func (c *Connection) at(when time.Time, event, detail string) record {
-	l := c.log
-	since := when.Sub(l.started)
+// Several events often have the same Windows timestamp. Assign a sequence
+// before closing the socket or formatting an error. Disk writes can finish
+// in a different order and must not define the observed order.
+func (c *Connection) observe() observation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seq++
+	now := time.Now()
 	idle := int64(-1)
 	if rx := c.lastRx.Load(); rx != 0 {
-		idle = max(0, (since - time.Duration(rx)).Milliseconds())
+		idle = max(0, (now.Sub(c.log.started) - time.Duration(rx)).Milliseconds())
 	}
-	line := fmt.Sprintf("+%dus conn=%d rx=%d tx=%d rx_idle_ms=%d %s %s", since.Microseconds(), c.id, c.rx.Load(), c.tx.Load(), idle, event, detail)
-	rec := record{when, strings.TrimSpace(line)}
+	return observation{c.seq, now, c.rx.Load(), c.tx.Load(), idle}
+}
+
+func (c *Connection) at(o observation, event, detail string) record {
+	l := c.log
+	line := fmt.Sprintf("+%dus conn=%d seq=%d rx=%d tx=%d rx_idle_ms=%d %s %s", o.when.Sub(l.started).Microseconds(), c.id, o.seq, o.rx, o.tx, o.idle, event, detail)
+	rec := record{o.seq, strings.TrimSpace(line)}
 	// Only connection events are shared between jobs. Retain the login
 	// and bound the history of long sessions with repeated rekeys.
 	if !strings.HasPrefix(event, "download.") {
@@ -102,14 +120,16 @@ func (c *Connection) at(when time.Time, event, detail string) record {
 	}
 	return rec
 }
+
 func (c *Connection) Event(event, detail string) {
 	if c != nil {
-		c.at(time.Now(), event, detail)
+		c.at(c.observe(), event, detail)
 	}
 }
+
 func (c *Connection) Result(event string, err error) {
 	if c != nil {
-		c.at(time.Now(), event, Reason(err))
+		c.at(c.observe(), event, Reason(err))
 	}
 }
 
@@ -160,8 +180,9 @@ func Reason(err error) string {
 
 type socket struct {
 	net.Conn
-	trace              *Connection
-	read, write, close atomic.Bool
+	trace       *Connection
+	read, write atomic.Bool
+	closing     sync.Once
 }
 
 func (c *Connection) Wrap(raw net.Conn) net.Conn {
@@ -170,6 +191,7 @@ func (c *Connection) Wrap(raw net.Conn) net.Conn {
 	}
 	return &socket{Conn: raw, trace: c}
 }
+
 func (s *socket) Read(p []byte) (int, error) {
 	n, err := s.Conn.Read(p)
 	if n > 0 {
@@ -181,6 +203,7 @@ func (s *socket) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
 func (s *socket) Write(p []byte) (int, error) {
 	n, err := s.Conn.Write(p)
 	if n > 0 {
@@ -191,11 +214,13 @@ func (s *socket) Write(p []byte) (int, error) {
 	}
 	return n, err
 }
+
 func (s *socket) Close() error {
-	if s.close.Swap(true) {
+	var start observation
+	s.closing.Do(func() { start = s.trace.observe() })
+	if start.seq == 0 {
 		return s.Conn.Close()
 	}
-	when := time.Now()
 	var pcs [18]uintptr
 	n := runtime.Callers(2, pcs[:])
 	err := s.Conn.Close()
@@ -210,7 +235,7 @@ func (s *socket) Close() error {
 			break
 		}
 	}
-	s.trace.at(when, "tcp.Close", strings.Join(names, " <- "))
+	s.trace.at(start, "tcp.Close", strings.Join(names, " <- "))
 	return err
 }
 
@@ -231,13 +256,14 @@ func (c *Connection) Begin(job int64, limit bool) *Download {
 	if c == nil {
 		return nil
 	}
-	d := &Download{c: c, job: job, start: time.Now(), limit: limit}
+	seen := c.observe()
+	d := &Download{c: c, job: job, start: seen.when, limit: limit}
 	rate := 0
 	if limit {
 		rate = 10
 	}
 	d.progressed = d.start
-	d.first = c.at(d.start, "download.start", fmt.Sprintf("job=%d cap_MBps=%d", job, rate))
+	d.first = c.at(seen, "download.start", fmt.Sprintf("job=%d cap_MBps=%d", job, rate))
 	return d
 }
 
@@ -269,11 +295,12 @@ func (d *Download) Progress(ctx context.Context, done int64) {
 		}
 	}
 }
+
 func (d *Download) Finish(err error) {
-	now := time.Now()
-	elapsed := now.Sub(d.start)
-	d.maxGap = max(d.maxGap, now.Sub(d.progressed))
-	d.last = d.c.at(now, "download.end", fmt.Sprintf("job=%d written=%d elapsed_ms=%d avg_MBps=%.2f max_progress_gap_ms=%d result=%s", d.job, d.done, elapsed.Milliseconds(), float64(d.done)/max(elapsed.Seconds(), 1e-6)/1e6, d.maxGap.Milliseconds(), Reason(err)))
+	seen := d.c.observe()
+	elapsed := seen.when.Sub(d.start)
+	d.maxGap = max(d.maxGap, seen.when.Sub(d.progressed))
+	d.last = d.c.at(seen, "download.end", fmt.Sprintf("job=%d written=%d elapsed_ms=%d avg_MBps=%.2f max_progress_gap_ms=%d result=%s", d.job, d.done, elapsed.Milliseconds(), float64(d.done)/max(elapsed.Seconds(), 1e-6)/1e6, d.maxGap.Milliseconds(), Reason(err)))
 }
 
 // Report is called on the UI thread only after Finish and only when the
@@ -284,7 +311,7 @@ func (d *Download) Report() string {
 	rows := slices.Clone(c.events)
 	c.mu.Unlock()
 	rows = append(rows, d.first, d.last)
-	slices.SortStableFunc(rows, func(a, b record) int { return a.when.Compare(b.when) })
+	slices.SortStableFunc(rows, func(a, b record) int { return cmp.Compare(a.seq, b.seq) })
 	var out strings.Builder
 	out.WriteString(header())
 	for _, rec := range rows {

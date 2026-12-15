@@ -2,7 +2,7 @@
   "name": "Finallyshell357",
   "identifier": "dev.finallyshell.diagnostic357",
   "icon": "resources/icon.png",
-  "version": "0.6.0-diag.357.2",
+  "version": "0.6.0-diag.357.3",
   "out": "build",
   "i18n": {
     "dir": "locales",

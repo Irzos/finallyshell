@@ -27,7 +27,7 @@ jobs:
         run: python3 tools/issue357/build.py "$RUNNER_TEMP/package"
       - uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/package/Finallyshell-357.2-Windows-x64.zip
+          path: ${{ runner.temp }}/package/Finallyshell-357.3-Windows-x64.zip
           archive: false
           if-no-files-found: error
 

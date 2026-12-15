@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="diag357-") as tmp:
     subprocess.run(["go", "version", "-m", str(exe)], env=env, check=True)
     text = (work / "tools/issue357/README.txt").read_text(encoding="utf-8")
     (dist / "README.txt").write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
-    archive = target / "Finallyshell-357.2-Windows-x64.zip"
+    archive = target / "Finallyshell-357.3-Windows-x64.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name in (exe.name, "ghostty-vt.dll", "README.txt", "LICENSE.txt", "THIRD_PARTY_LICENSES.txt"):
             z.write(dist / name, name)

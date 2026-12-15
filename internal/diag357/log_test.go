@@ -88,6 +88,7 @@ func TestCopyContainsOnlyThisAttempt(t *testing.T) {
 	for range 42 {
 		c.Event("hostkey.check", "")
 	}
+	delayed := c.observe()
 	d := c.Begin(7, false)
 	other := c.Begin(8, true)
 	d.Progress(context.Background(), 1<<20)
@@ -95,7 +96,8 @@ func TestCopyContainsOnlyThisAttempt(t *testing.T) {
 	d.Finish(sftp.ErrSSHFxConnectionLost)
 	// The mux can report the actual error after the transfer was marked failed.
 	c.Result("ssh.Wait", errors.New("cipher: message authentication failed (secret-sentinel)"))
-	c.at(d.start.Add(-time.Microsecond), "tcp.Read", "before")
+	delayed.when = d.start
+	c.at(delayed, "tcp.Read", "before")
 	report := d.Report()
 	if strings.Contains(report, "job=8") || strings.Contains(report, "secret-sentinel") || strings.Count(report, "job=7 ") != 2 {
 		t.Fatal(report)
@@ -121,5 +123,57 @@ func TestReasons357(t *testing.T) {
 		if got := Reason(x.err); got != x.want {
 			t.Errorf("got %s, want %s", got, x.want)
 		}
+	}
+}
+
+// closeWakesReader models a raw close which finishes after the read it woke.
+type closeWakesReader struct {
+	net.Conn
+	beforeReturn func()
+}
+
+func (conn *closeWakesReader) Close() error { conn.beforeReturn(); return nil }
+
+func TestDiagnostic357CloseBeforeRead(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c := l.Connection()
+	d := c.Begin(1, false)
+	socket := c.Wrap(&closeWakesReader{beforeReturn: func() { c.Result("tcp.Read", net.ErrClosed) }})
+	if err := socket.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d.Finish(sftp.ErrSSHFxConnectionLost)
+	report := d.Report()
+	lines := strings.Split(report, "\n")
+	if len(lines) != 5 || !strings.Contains(lines[2], "seq=2 ") || !strings.Contains(lines[2], "tcp.Close") || !strings.Contains(lines[3], "seq=3 ") || !strings.Contains(lines[3], "tcp.Read net.ErrClosed") {
+		t.Fatal(report)
+	}
+}
+
+func TestDiagnostic357ReadBeforeClose(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c := l.Connection()
+	d := c.Begin(1, false)
+	a, b := net.Pipe()
+	socket := c.Wrap(a)
+	b.Close()
+	if _, err := socket.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	socket.Close()
+	socket.Close()
+	d.Finish(sftp.ErrSSHFxConnectionLost)
+	report := d.Report()
+	lines := strings.Split(report, "\n")
+	if len(lines) != 5 || !strings.Contains(lines[2], "seq=2 ") || !strings.Contains(lines[2], "tcp.Read EOF") || !strings.Contains(lines[3], "seq=3 ") || !strings.Contains(lines[3], "tcp.Close") {
+		t.Fatal(report)
 	}
 }
