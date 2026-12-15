@@ -41,13 +41,14 @@ set -eu
 case "$1" in
 start)
     echo "$$" > /root/capid
-    exec tcpdump -i "$(cat /root/dev)" -nn -s 80 -B 8192 -Z root -w /root/headers.pcap 'tcp dst port 22 or (tcp src port 22 and (tcp[tcpflags] & 7 != 0))'
+    exec tcpdump --immediate-mode -i "$(cat /root/dev)" -nn -s 80 -B 8192 -Z root -w /root/headers.pcap 'tcp dst port 22 or (tcp src port 22 and (tcp[tcpflags] & 7 != 0))'
     ;;
 stop)
     kill -INT "$(cat /root/capid)"
     ;;
 show)
-    echo "First FIN/RST, if any"
+    python3 /root/headers.py /root/headers.pcap 22
+    echo "First FIN/RST"
     tcpdump -nn -t -r /root/headers.pcap -c 2 'tcp[tcpflags] & 5 != 0'
     echo "Last data packets from Windows"
     tcpdump -nn -tt -r /root/headers.pcap 'tcp dst port 22' 2>/dev/null | grep -E 'length [1-9]' | tail -n 8

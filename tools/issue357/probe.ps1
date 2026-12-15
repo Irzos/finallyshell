@@ -9,6 +9,8 @@ $env:FS357_IP = (wsl -d guest357 -u root -- cat /root/addr).Trim()
 $env:FS357_HASH = (wsl -d guest357 -u root -- cat /root/hash).Trim()
 $dev = (wsl -d guest357 -u root -- cat /root/dev).Trim()
 $known = (wsl -d guest357 -u root -- cat /root/known_hosts).Trim()
+(Get-Content "$env:GITHUB_WORKSPACE\tools\issue357\headers.py" -Raw) -replace "`r","" | wsl -d guest357 -u root -- tee /root/headers.py | Out-Null
+if ($LASTEXITCODE) { throw "Cannot stage packet summary" }
 $script:Failures = 0
 function Invoke-DownloadTrial {
     param([string]$Name, [int]$Rounds, [string]$Trace = "1", [string]$Reconnect = "no", [string]$Monitor = "on")
@@ -46,12 +48,15 @@ try {
             if ($capture.HasExited) { throw 'capture failed' }
             Invoke-DownloadTrial $case 1
         } finally {
+            # Allow the final packets to reach the guest before stopping capture.
+            Start-Sleep -Milliseconds 1800
             if (-not $capture.HasExited) {
                 wsl -d guest357 -u root -- bash /root/observe stop
-                $capture.WaitForExit(4000)
+                if (-not $capture.WaitForExit(4000)) { throw "Capture did not finish" }
             }
             Get-Content "$base\capture-$case.log"
             wsl -d guest357 -u root -- bash /root/observe show
+            if ($LASTEXITCODE) { throw "No evidence of connection teardown" }
         }
     }
     $env:FS357_CONTROL = ''
