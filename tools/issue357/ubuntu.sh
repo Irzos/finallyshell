@@ -35,4 +35,5 @@ chown fsrepro:fsrepro /home/fsrepro/test357.tar.gz
 sha256sum /home/fsrepro/test357.tar.gz | cut -d' ' -f1 > /root/hash
 ip link show dev "$dev"
 command -v tc || true
-# End
+# Stop before the trailing CRLF added by the PowerShell pipeline.
+exit 0
