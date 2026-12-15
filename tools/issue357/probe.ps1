@@ -21,7 +21,8 @@ function Invoke-DownloadTrial {
     $env:FS357_MONITOR = $Monitor
     Write-Output "=== $Name, rounds=$Rounds trace=$Trace reconnect=$Reconnect monitor=$Monitor"
     & "$base\Finallyshell.exe"
-    if ($LASTEXITCODE -ne 0) {
+    $expected = if ($env:FS357_CONTROL) { 3 } else { 0 }
+    if ($LASTEXITCODE -ne $expected) {
         $script:Failures++
         Write-Warning "Trial $Name exited with $LASTEXITCODE"
     }
@@ -32,17 +33,38 @@ try {
     if ($sshd.HasExited) { throw 'sshd unavailable' }
     Get-NetAdapter | Format-Table Name,Status,LinkSpeed
     ping.exe -n 3 $env:FS357_IP
-    Invoke-DownloadTrial "stock" 5 "0"
-    Invoke-DownloadTrial "fresh" 6 "1" "yes"
-    Invoke-DownloadTrial "continued" 6
-    Invoke-DownloadTrial "no-monitor" 3 "1" "no" "off"
-    foreach ($rate in @('950mbit','530mbit')) {
-        wsl -d guest357 -u root -- tc qdisc replace dev $dev root netem delay 1ms 0.2ms rate $rate limit 8000
-        if ($LASTEXITCODE -ne 0) {Write-Warning 'netem unavailable in this WSL kernel'; break}
-        wsl -d guest357 -u root -- tc qdisc show dev $dev
-        Invoke-DownloadTrial "paced-$rate" 4
-        wsl -d guest357 -u root -- tc -s qdisc show dev $dev
+    $env:FS357_CONTROL = ''
+    Invoke-DownloadTrial "stock" 2 "0"
+    wsl -d guest357 -u root -- tc qdisc replace dev $dev root netem delay 1ms rate 950mbit limit 8000
+    if ($LASTEXITCODE) { throw 'netem not available' }
+    foreach ($case in @('healthy','integrity','deadline','session')) {
+        $env:FS357_CONTROL = if ($case -eq 'healthy') { '' } else { $case }
+        Write-Output "=== Control: $case"
+        $capture = Start-Process wsl.exe -ArgumentList '-d guest357 -u root -- bash /root/observe start' -PassThru -RedirectStandardError "$base\capture-$case.log"
+        try {
+            Start-Sleep -Milliseconds 600
+            if ($capture.HasExited) { throw 'capture failed' }
+            Invoke-DownloadTrial $case 1
+        } finally {
+            if (-not $capture.HasExited) {
+                wsl -d guest357 -u root -- bash /root/observe stop
+                $capture.WaitForExit(4000)
+            }
+            Get-Content "$base\capture-$case.log"
+            wsl -d guest357 -u root -- bash /root/observe show
+        }
     }
+    $env:FS357_CONTROL = ''
+    Write-Output '=== TCP recovery: synthetic random segment loss on the isolated guest'
+    wsl -d guest357 -u root -- tc qdisc replace dev $dev root netem delay 1ms loss 0.005% rate 950mbit limit 8000
+    if ($LASTEXITCODE) { throw "link setup failed" }
+    Invoke-DownloadTrial "retransmit" 4
+    wsl -d guest357 -u root -- tc -s qdisc show dev $dev
+    Write-Output '=== TCP recovery: synthetic link corruption on the isolated guest'
+    wsl -d guest357 -u root -- tc qdisc replace dev $dev root netem delay 1ms corrupt 0.02% rate 950mbit limit 8000
+    if ($LASTEXITCODE) { throw "link setup failed" }
+    Invoke-DownloadTrial "checksum" 4
+    wsl -d guest357 -u root -- tc -s qdisc show dev $dev
     if ($script:Failures -gt 0) { throw "$script:Failures trials failed" }
 } finally {
     wsl -d guest357 -u root -- ip -s link show dev $dev

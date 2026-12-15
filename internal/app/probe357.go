@@ -13,9 +13,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"finallyshell/internal/config"
+
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -41,6 +44,11 @@ func (a *App) Probe357() {
 	log.Printf("native GUI, %s %s/%s GOMAXPROCS=%d keepalive=%s monitor=%t", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), a.keepAlive().Interval, execAllowed(h))
 	go func() {
 		if err := a.run357(s, rounds); err != nil {
+			if errors.Is(err, errControl357) {
+				log.Print("EXPECTED synthetic interruption; not a spontaneous disconnect")
+				time.Sleep(300 * time.Millisecond)
+				os.Exit(3)
+			}
 			log.Printf("FAIL: %v", err)
 			// Let any outstanding Wait and event callbacks log before teardown.
 			time.Sleep(3 * time.Second)
@@ -50,6 +58,8 @@ func (a *App) Probe357() {
 		a.post(func() { a.CloseAll(); os.Exit(0) })
 	}()
 }
+
+var errControl357 = errors.New("matched control")
 
 // UI state is read and updated on the event thread. Do not join a
 // worker or read the file on that thread.
@@ -84,6 +94,8 @@ func (a *App) run357(s *Session, rounds int) error {
 	}
 	const name = "test357.tar.gz"
 	var client *ssh.Client
+	var sshEnd chan error
+	control := os.Getenv("FS357_CONTROL")
 	for round := 1; round <= rounds; round++ {
 		if round == 1 || os.Getenv("FS357_RECONNECT") == "yes" {
 			if round > 1 {
@@ -95,7 +107,9 @@ func (a *App) run357(s *Session, rounds int) error {
 			ui(func() {
 				client = s.client
 				c, sc := s.client, s.sftp
-				go func() { log.Printf("ssh.Wait=%v", c.Wait()) }()
+				ended := make(chan error, 1)
+				sshEnd = ended
+				go func() { err := c.Wait(); log.Printf("ssh.Wait=%v", err); ended <- err }()
 				go func() { log.Printf("sftp.Wait=%v", sc.Wait()) }()
 			})
 			meta := client.Conn.(ssh.AlgorithmsConnMetadata)
@@ -117,8 +131,53 @@ func (a *App) run357(s *Session, rounds int) error {
 		if job == nil {
 			return errors.New("no transfer enqueued")
 		}
-		err = wait(140*time.Second, job.finished)
+		canceled := false
+		err = wait(140*time.Second, func() bool {
+			if control == "session" && !canceled && job.done >= 32<<20 {
+				log.Printf("SYNTHETIC cancel session context at progress=%d", job.done)
+				canceled = true
+				s.cancel()
+			}
+			return job.finished()
+		})
 		elapsed := time.Since(start)
+		if control != "" {
+			var why error
+			select {
+			case why = <-sshEnd:
+			case <-time.After(3 * time.Second):
+				return errors.New("SSH did not terminate in control")
+			}
+			matched := false
+			for i := 0; i < 100 && !matched; i++ {
+				ui(func() {
+					matched = s.status == statusClosed && errors.Is(s.err, errConnectionLost) && job.state == transferFailed && errors.Is(job.err, sftp.ErrSSHFxConnectionLost)
+				})
+				if !matched {
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+			ui(func() {
+				log.Printf("control=%s terminal=%q SFTP=%v reported=%d elapsed=%s SSH=%v", control, s.statusText(), job.err, job.done, elapsed, why)
+			})
+			if !matched {
+				return errors.New("both UI errors required in control")
+			}
+			switch control {
+			case "integrity":
+				matched = why != nil && strings.Contains(why.Error(), "message authentication failed")
+			case "deadline":
+				matched = errors.Is(why, os.ErrDeadlineExceeded)
+			case "session":
+				matched = errors.Is(why, net.ErrClosed)
+			default:
+				matched = false
+			}
+			if !matched {
+				return errors.New("unexpected cause in control")
+			}
+			return errControl357
+		}
 		var done int64
 		var monitor bool
 		ui(func() {

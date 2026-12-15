@@ -2,6 +2,7 @@
 import json
 import pathlib
 import sys
+import secrets
 
 out = pathlib.Path(sys.argv[1]).resolve()
 out.mkdir(exist_ok=True, parents=True)
@@ -23,5 +24,8 @@ rewrite("main.go", [
 ])
 rewrite("internal/sshx/proxy.go", [
     ('return ssh.Dial("tcp", addr, cfg)', 'return dial357(addr, cfg)'),
+])
+rewrite("internal/sshtest/sshtest.go", [
+    ('const Password = "secret"', f'const Password = "{secrets.token_hex(24)}"'),
 ])
 (out / "overlay.json").write_text(json.dumps({"Replace": changes}), encoding="utf-8")

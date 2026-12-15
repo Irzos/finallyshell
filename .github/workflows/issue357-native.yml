@@ -15,7 +15,11 @@ permissions:
 jobs:
   windows-ubuntu:
     if: github.repository == 'Irzos/finallyshell'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 27
     steps:
       - uses: actions/checkout@v7
@@ -24,6 +28,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          architecture: x64
       - name: Build the instrumented native window
         shell: pwsh
         run: |
@@ -38,7 +43,15 @@ jobs:
           go build -tags "issue357,mygo_nodownload,mygo_noinspector" -trimpath "-overlay=$base\overlay.json" -o "$base\Finallyshell.exe" .
           if ($LASTEXITCODE) { throw 'build failed' }
           go version -m "$base\Finallyshell.exe"
+      - name: Exercise a real Windows 11 window against a local Go fixture
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $base = "$env:RUNNER_TEMP\probe357"
+          $env:FS357_CLIENT = "$base\Finallyshell.exe"
+          go test -v -tags=issue357 "-overlay=$base\overlay.json" -count=1 -timeout=15m -run '^TestNativeLoopback357$' ./internal/app
       - name: Import the Ubuntu 26.04 guest
+        if: matrix.os == 'windows-2025'
         shell: pwsh
         working-directory: ${{ runner.temp }}
         run: |
@@ -50,5 +63,6 @@ jobs:
           (Get-Content "$env:GITHUB_WORKSPACE\tools\issue357\ubuntu.sh" -Raw) -replace "`r","" | wsl -d guest357 -u root -- bash -e
           if ($LASTEXITCODE) { throw "Ubuntu setup failed" }
       - name: Download over the guest NIC with the regular UI and TCP stack
+        if: matrix.os == 'windows-2025'
         shell: pwsh
         run: ./tools/issue357/probe.ps1
