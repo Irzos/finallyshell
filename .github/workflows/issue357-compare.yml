@@ -1,0 +1,63 @@
+name: Compare official Windows clients for issue 357
+on:
+  push:
+    branches: [chore/issue-357-transport]
+    paths:
+      - .github/workflows/issue357-compare.yml
+      - tools/compare357/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    if: github.repository == 'Irzos/finallyshell'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the unmodified v0.6.0 release and the WinSCP NuGet package
+        shell: pwsh
+        run: |
+          $base = "$env:RUNNER_TEMP\compare357"
+          New-Item -ItemType Directory -Path $base | Out-Null
+          curl.exe -fsSL --retry 3 -o "$base\release.zip" https://github.com/TooonyChen/finallyshell/releases/download/v0.6.0/finallyshell-0.6.0-windows-amd64.zip
+          if ((Get-FileHash "$base\release.zip").Hash -ne '700007f6c12ba7e85e9462442e115f2568689b49d880761fe9b8206054e44be1') {throw 'release hash mismatch'}
+          Get-FileHash "$base\release.zip"
+          Expand-Archive "$base\release.zip" "$base\release"
+          curl.exe -fsSL --retry 3 -o "$base\winscp.zip" https://api.nuget.org/v3-flatcontainer/winscp/6.7.2/winscp.6.7.2.nupkg
+          if ((Get-FileHash "$base\winscp.zip").Hash -ne 'f401361e09d691a47dc5c1c2c64beb81a53c7fc6532bd2a73910b839042c1332') {throw 'WinSCP hash mismatch'}
+          Expand-Archive "$base\winscp.zip" "$base\winscp"
+          Get-AuthenticodeSignature "$base\winscp\tools\WinSCP.exe" | Format-Table Status,SignerCertificate
+      - name: Fetch the separate diagnostics package previously tested on this fork
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $base = "$env:RUNNER_TEMP\compare357"
+          curl.exe -fsSL --retry 3 -H "Authorization: Bearer $env:GH_TOKEN" -o "$base\diagnostic.zip" https://api.github.com/repos/Irzos/finallyshell/actions/artifacts/16836795565/zip
+          if ((Get-FileHash "$base\diagnostic.zip").Hash -ne '5333c09de0c7b98f01f59a44c4e6656e2d8c3a88d6d1e0b810a9a0a24670b470') {throw 'diagnostic hash mismatch'}
+          Expand-Archive "$base\diagnostic.zip" "$base\diagnostic"
+      - name: Import an isolated Ubuntu 26.04.1 guest
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl.exe -fsSL --retry 3 -o ubuntu.tar.xz https://cloud-images.ubuntu.com/releases/26.04/release-20261129/ubuntu-26.04-server-cloudimg-amd64-root.tar.xz
+          if ((Get-FileHash ubuntu.tar.xz).Hash -ne 'f14ebc252fe9040dc92010ac27da1180cac10051019150552395e7041419d9d2') { throw "Ubuntu checksum mismatch" }
+          7z x ubuntu.tar.xz
+          wsl --import guest357 "$env:RUNNER_TEMP\guest357" ubuntu.tar --version 2
+          if ($LASTEXITCODE) { throw "WSL2 import failed" }
+          (Get-Content "$env:GITHUB_WORKSPACE\tools\issue357\ubuntu.sh" -Raw) -replace "`r","" | wsl -d guest357 -u root -- bash -e
+          if ($LASTEXITCODE) { throw "Ubuntu setup failed" }
+          $base = "$env:RUNNER_TEMP\compare357"
+          ssh-keygen.exe -q -t ed25519 -N '' -f "$base\fixture"
+          if ($LASTEXITCODE) { throw "Test identity unavailable" }
+          Get-Content "$base\fixture.pub" | wsl -d guest357 -u root -- tee /etc/ssh/test357.pub | Out-Null
+          (Get-Content "$env:GITHUB_WORKSPACE\tools\compare357\guest.sh" -Raw) -replace "`r","" | wsl -d guest357 -u root -- bash -e
+          if ($LASTEXITCODE) { throw "Fixture setup failed" }
+      - name: Select the file in the real window, download, and compare SHA-256
+        shell: pwsh
+        run: ./tools/compare357/run.ps1
